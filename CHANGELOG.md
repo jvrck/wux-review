@@ -13,6 +13,10 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ### Fixed
 
+- **Private reviewer run layout.** Each reviewer leg now creates one private,
+  mode-`0700` run directory under the state home. Its working directory (and
+  Codex home, when used) live inside that run, which is removed only through
+  the owned cleanup path.
 - Review commands, `check`, and `mcp` now pass through Git's diagnostics for
   dubious ownership and broken linked worktrees. They refuse non-git directories
   even when discovery stops at a filesystem boundary. If you run these commands
