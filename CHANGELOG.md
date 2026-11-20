@@ -37,6 +37,8 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   `LC_ALL=C` and without `LANGUAGE`, keeping non-checkout errors deterministic.
 - **Git work-tree diagnostics.** Bare repositories and invocations from inside
   `.git/` continue to pass through Git's own work-tree error.
+- **Pinned pull-request reviews.** `--expect-head` waits for a pushed PR head
+  and records the reviewed SHA in JSON, PR comments, and posted-verdict output.
 
 ### Security
 
