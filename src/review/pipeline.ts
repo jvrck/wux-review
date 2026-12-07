@@ -389,12 +389,16 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     const detail = view.stderr.trim() || `gh pr view exited with status ${view.code}`;
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: ${detail}`);
   }
-  let prHead: { isCrossRepository?: unknown; headRefName?: unknown };
+  let parsedHead: unknown;
   try {
-    prHead = JSON.parse(view.stdout) as { isCrossRepository?: unknown; headRefName?: unknown };
+    parsedHead = JSON.parse(view.stdout) as unknown;
   } catch {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid JSON from gh pr view`);
   }
+  if (parsedHead === null || typeof parsedHead !== "object" || Array.isArray(parsedHead)) {
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
+  }
+  const prHead = parsedHead as { isCrossRepository?: unknown; headRefName?: unknown };
   if (typeof prHead.isCrossRepository !== "boolean" || typeof prHead.headRefName !== "string") {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
@@ -406,9 +410,11 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
         const detail = head.stderr.trim() || `git rev-parse HEAD exited with status ${head.code}`;
         throw new WuxReviewError(`PR #${pr}: could not read local HEAD: ${detail}`);
       }
-      if (isObjectId(head.stdout.trim())) {
-        return normalizeObjectId(head.stdout.trim());
+      const localHead = head.stdout.trim();
+      if (!isObjectId(localHead)) {
+        throw new WuxReviewError(`PR #${pr}: local HEAD is not a full commit SHA: ${localHead || "<empty>"}`);
       }
+      return normalizeObjectId(localHead);
     }
   }
   process.stderr.write(`wux-review: PR #${pr}: no expected head supplied; reviewing GitHub's current head\n`);
