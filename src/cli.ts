@@ -242,11 +242,8 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       process.removeListener("SIGTERM", interruptParent);
     }
   }
-  process.stdout.write(`${opts.json ? renderJson(envelope) : renderHuman(envelope)}\n`);
-
-  // Optional, additive: post the findings to a PR. The verdict has already been
-  // emitted above, so a post failure is a warning — it must NOT change the
-  // review's exit code (which reflects the verdict, not the side effect).
+  // Optional, additive: post before rendering so a PR-derived round is reflected
+  // in --json. A post failure remains a warning and never changes the verdict.
   if (opts.postToPr !== undefined) {
     const postToPr = deps.postToPr ?? defaultPostToPr;
     try {
@@ -270,6 +267,7 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       process.stderr.write(`wux-review: --post-to-pr failed (verdict unaffected): ${message}\n`);
     }
   }
+  process.stdout.write(`${opts.json ? renderJson(envelope) : renderHuman(envelope)}\n`);
   return exitCodeFor(envelope);
 }
 

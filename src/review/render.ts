@@ -8,11 +8,11 @@ export function exitCodeFor(envelope: VerdictEnvelope): number {
 }
 
 // Out-of-band presentation aids that never appear in the consolidated --json
-// envelope: `perReviewer` (per-agent comment bucketing), `round` (#100 header / CLI
-// signal), `persistentUnproven` (#101 demotion tag), and `repro` (#101 proof — a
+// envelope: `perReviewer` (per-agent comment bucketing), `persistentUnproven`
+// (#101 demotion tag), and `repro` (#101 proof — a
 // per-leg map surfaced in the verdict comment + human view, kept off the stable
 // machine envelope). Dropping them keeps the JSON shape exactly the spec envelope.
-const OUT_OF_BAND_KEYS = new Set(["perReviewer", "round", "persistentUnproven", "repro"]);
+const OUT_OF_BAND_KEYS = new Set(["perReviewer", "persistentUnproven", "repro"]);
 
 export function renderJson(envelope: VerdictEnvelope): string {
   return JSON.stringify(envelope, (key, value) => (OUT_OF_BAND_KEYS.has(key) ? undefined : value), 2);

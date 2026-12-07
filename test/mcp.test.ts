@@ -199,7 +199,7 @@ describe("review_diff MCP server", () => {
           const env = JSON.parse(text);
           expect(env.verdict).toBe("block"); // consolidated max still blocks
           expect(env.must_fix).toHaveLength(1);
-          expect(Object.keys(env)).toEqual(["verdict", "must_fix", "nice_fix", "nits", "reviewers", "session"]);
+          expect(Object.keys(env)).toEqual(["verdict", "must_fix", "nice_fix", "nits", "reviewers", "session", "round"]);
         },
       );
     } finally {

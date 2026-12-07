@@ -42,9 +42,8 @@ export interface VerdictEnvelope {
   // pipeline stamps it from the session state (round 1 on the first review of a
   // session or a one-shot; incremented each re-review). Consumed by the PR-comment
   // header and the CLI's posted-verdict signal so a re-review's in-place comment
-  // edit is detectable. Like `perReviewer`, it is an out-of-band presentation aid
-  // and is excluded from the consolidated `--json` envelope (renderJson), so that
-  // machine payload is unchanged. Absent → treated as round 1.
+  // edit is detectable. It is serialized in `--json` so a PR-derived round and
+  // the machine envelope cannot disagree. Absent → treated as round 1.
   round?: number;
 }
 
