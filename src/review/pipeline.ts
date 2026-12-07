@@ -385,20 +385,29 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     return normalizeObjectId(explicit);
   }
   const view = await run(["gh", "pr", "view", String(pr), "--json", "isCrossRepository,headRefName"]);
-  if (view.code === 0) {
-    let prHead: { isCrossRepository?: unknown; headRefName?: unknown } | undefined;
-    try {
-      prHead = JSON.parse(view.stdout) as { isCrossRepository?: unknown; headRefName?: unknown };
-    } catch {
-      prHead = undefined;
-    }
-    if (prHead?.isCrossRepository === false && typeof prHead.headRefName === "string") {
-      const branch = await run(["git", "rev-parse", "--abbrev-ref", "HEAD"]);
-      if (branch.code === 0 && branch.stdout.trim() === prHead.headRefName) {
-        const head = await run(["git", "rev-parse", "HEAD"]);
-        if (head.code === 0 && isObjectId(head.stdout.trim())) {
-          return normalizeObjectId(head.stdout.trim());
-        }
+  if (view.code !== 0) {
+    const detail = view.stderr.trim() || `gh pr view exited with status ${view.code}`;
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: ${detail}`);
+  }
+  let prHead: { isCrossRepository?: unknown; headRefName?: unknown };
+  try {
+    prHead = JSON.parse(view.stdout) as { isCrossRepository?: unknown; headRefName?: unknown };
+  } catch {
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid JSON from gh pr view`);
+  }
+  if (typeof prHead.isCrossRepository !== "boolean" || typeof prHead.headRefName !== "string") {
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
+  }
+  if (!prHead.isCrossRepository) {
+    const branch = await run(["git", "rev-parse", "--abbrev-ref", "HEAD"]);
+    if (branch.code === 0 && branch.stdout.trim() === prHead.headRefName) {
+      const head = await run(["git", "rev-parse", "HEAD"]);
+      if (head.code !== 0) {
+        const detail = head.stderr.trim() || `git rev-parse HEAD exited with status ${head.code}`;
+        throw new WuxReviewError(`PR #${pr}: could not read local HEAD: ${detail}`);
+      }
+      if (isObjectId(head.stdout.trim())) {
+        return normalizeObjectId(head.stdout.trim());
       }
     }
   }
