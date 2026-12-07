@@ -19,8 +19,9 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   `--expect-head` overrides that default. Expected SHAs are normalized before
   comparison, a mid-fetch head change can no longer replace an explicit or
   local-branch expectation, and local HEAD is never inferred for a pull request
-  from a fork. The reviewed SHA is recorded in JSON, PR comments, and the
-  posted-verdict output.
+  from a fork. A failed or malformed PR metadata lookup now fails before diff
+  acquisition or reviewer launch. The reviewed SHA is recorded in JSON, PR
+  comments, and the posted-verdict output.
 
 ## 2026.11.17
 
