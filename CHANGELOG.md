@@ -21,6 +21,8 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   recoverable; unreadable owned history or a total two-leg POST failure now fails
   the post loudly without changing the verdict or exit code. Concurrent posters
   are not locked and can race on a round number.
+  CRLF comment bodies retain their line endings, empty comment URLs are failures,
+  round overflow fails before writes, and half-post signals are explicitly partial.
 
 ### Fixed
 

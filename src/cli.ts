@@ -259,9 +259,14 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       // stderr, not stdout, so it never corrupts the machine-readable --json verdict.
       if (posted.length > 0) {
         const round = posted[0]!.round;
-        const legs = posted.map((p) => `${p.reviewer} ${p.url}`).join(" · ");
+        const failures = posted.flatMap((result) => result.failures ?? []);
+        const legs = [
+          ...posted.map((p) => `${p.reviewer} ${p.url}`),
+          ...failures.map((failure) => `${failure.reviewer} failed: ${failure.error}`),
+        ].join(" · ");
         const head = envelope.head === undefined ? "" : `, head ${envelope.head.slice(0, 12)}`;
-        process.stderr.write(`wux-review: verdict posted (round ${round}${head}) — ${legs}\n`);
+        const qualifier = failures.length === 0 ? "posted" : "partially posted";
+        process.stderr.write(`wux-review: verdict ${qualifier} (round ${round}${head}) — ${legs}\n`);
       }
     } catch (err) {
       const message = err instanceof WuxReviewError ? err.message : (err as Error).message;

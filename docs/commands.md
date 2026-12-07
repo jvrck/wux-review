@@ -156,6 +156,9 @@ If this viewer's existing wux-review history is unreadable, posting fails before
 creating a new comment because the next round cannot be claimed honestly. A
 total two-leg POST failure is also reported as a failed post. In both cases the
 already-emitted verdict and its exit code are unaffected.
+CRLF history is preserved when pointers are added; an empty GitHub comment URL,
+an unsafe next-round overflow, or unreadable history fails before accepting the
+affected post. A one-leg failure is reported as `verdict partially posted`.
 
 Each new comment opens with a visible header line:
 
