@@ -744,6 +744,37 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
+  test("the final signal calls a one-leg result partially posted and names the failure", async () => {
+    const dir = gitRepo();
+    const postRun: Run = async (cmd) => {
+      const joined = cmd.join(" ");
+      if (joined.includes("gh repo view")) return { code: 0, stdout: "o/r\n", stderr: "" };
+      if (joined.includes("gh api user")) return { code: 0, stdout: "viewer\n", stderr: "" };
+      if (cmd.includes("--paginate")) return { code: 0, stdout: "", stderr: "" };
+      if (cmd.includes("POST")) {
+        const body = cmd.find((arg) => arg.startsWith("body="))!;
+        return body.includes("dual-review:claude")
+          ? { code: 0, stdout: "\n", stderr: "" }
+          : { code: 0, stdout: "https://github.com/o/r/pull/42#codex-1\n", stderr: "" };
+      }
+      throw new Error(`unexpected post command: ${joined}`);
+    };
+    try {
+      const { code, stderr } = await callCli(["HEAD~1", "--json", "--post-to-pr", "42"], dir, {
+        runReviewers: fakeReviewers([], []),
+        postToPr: (pr, env) => postVerdictToPr(pr, env, postRun, () => "2026-12-07T00:00:00Z"),
+      });
+      expect(code).toBe(0);
+      const finalLine = stderr.trim().split("\n").at(-1)!;
+      expect(finalLine).toContain("verdict partially posted (round 1)");
+      expect(finalLine).toContain("codex https://github.com/o/r/pull/42#codex-1");
+      expect(finalLine).toContain("claude failed:");
+      expect(finalLine).not.toContain("verdict posted (round 1)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("--session enables session mode (persist) with that id; without it persist is off", async () => {
     const dir = gitRepo();
     try {

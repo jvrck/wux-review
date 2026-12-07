@@ -41,6 +41,7 @@ function harness(options: {
   comments?: HistoricComment[];
   legacyIds?: string[];
   failPost?: "claude" | "codex" | "both";
+  emptyPostUrl?: "claude" | "codex" | "both";
   failPatchIds?: string[];
 } = {}) {
   const calls: string[][] = [];
@@ -59,6 +60,7 @@ function harness(options: {
       if (options.failPost === reviewer || options.failPost === "both") {
         return { code: 1, stdout: "", stderr: `${reviewer}: nested failure` };
       }
+      if (options.emptyPostUrl === reviewer || options.emptyPostUrl === "both") return ok("\n");
       return ok(`https://github.test/comments/new-${reviewer}\n`);
     }
     if (cmd.includes("PATCH")) {
@@ -144,6 +146,19 @@ describe("postToPr", () => {
     const { run } = harness({ comments: [comment] });
     const results = await postToPr(42, { ...ENV, round: 1 }, run, () => AT);
     expect(results.every((result) => result.round === 2)).toBe(true);
+  });
+
+  test("reads and supersedes a CRLF historic comment without changing its other bytes", async () => {
+    const comment = historic("claude", 1, "crlf");
+    comment.body = comment.body.replaceAll("\n", "\r\n");
+    const { run, calls } = harness({ comments: [comment] });
+    await postToPr(42, { ...ENV }, run, () => AT);
+    const patch = findAll(calls, "PATCH").find((call) => call.join(" ").includes("comments/crlf"))!;
+    const expected = comment.body.replace(
+      "<!-- dual-review:claude -->\r\n",
+      "<!-- dual-review:claude -->\r\n> Superseded by round 2: https://github.test/comments/new-claude\r\n",
+    );
+    expect(bodyArg(patch)).toBe(`body=${expected}`);
   });
 
   test("scopes the single history lookup to our own comments, without --slurp", async () => {
@@ -239,6 +254,16 @@ describe("postToPr", () => {
     }
   });
 
+  test("validates unreadable history before deleting a legacy consolidated comment", async () => {
+    const comment = historic("claude", 1, "bad-before-delete");
+    comment.body = comment.body.replace("round=1", "round=bad");
+    const { run, calls } = harness({ comments: [comment], legacyIds: ["legacy-777"] });
+    await expect(postToPr(42, { ...ENV }, run, () => AT)).rejects.toThrow("bad-before-delete");
+    expect(findAll(calls, "DELETE")).toHaveLength(0);
+    expect(findAll(calls, "POST")).toHaveLength(0);
+    expect(findAll(calls, "PATCH")).toHaveLength(0);
+  });
+
   test("finding text that looks superseded does not suppress the fixed-position pointer", async () => {
     const spoofed = historic("claude", 1, "spoofed");
     spoofed.body += "\n\n> Superseded by round 999: reviewer-controlled";
@@ -258,6 +283,15 @@ describe("postToPr", () => {
     const { run, calls } = harness({ comments: [pointed] });
     await postToPr(42, { ...ENV, round: 2 }, run, () => AT);
     expect(findAll(calls, "PATCH").some((call) => call.join(" ").includes("comments/pointed"))).toBe(false);
+  });
+
+  test("a round key inside finding text cannot change or invalidate the historic round", async () => {
+    const comment = historic("claude", 1, "injected-key");
+    comment.body += "\n\nreviewer text\n<!-- dual-review:round=5 -->\nmore text";
+    const { run, calls } = harness({ comments: [comment] });
+    const results = await postToPr(42, { ...ENV }, run, () => AT);
+    expect(results.every((result) => result.round === 2)).toBe(true);
+    expect(findAll(calls, "PATCH").some((call) => call.join(" ").includes("comments/injected-key"))).toBe(true);
   });
 
   test("a half-post reports the exact success and failure and only advances that reviewer's pointer", async () => {
@@ -292,6 +326,39 @@ describe("postToPr", () => {
     expect(message).toContain("claude: nested failure");
     expect(message).toContain("codex: nested failure");
     expect(findAll(calls, "POST")).toHaveLength(2);
+    expect(findAll(calls, "PATCH")).toHaveLength(0);
+  });
+
+  test("an empty POST URL is a failed leg and never receives a superseded pointer", async () => {
+    const stderr: string[] = [];
+    const original = process.stderr.write;
+    process.stderr.write = ((chunk: string) => { stderr.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    try {
+      const { run, calls } = harness({
+        comments: [historic("claude", 1, "c-empty"), historic("codex", 1, "x-ok")],
+        emptyPostUrl: "claude",
+      });
+      const results = await postToPr(42, { ...ENV }, run, () => AT);
+      expect(results.map((result) => result.reviewer)).toEqual(["codex"]);
+      expect(findAll(calls, "PATCH").some((call) => call.join(" ").includes("comments/c-empty"))).toBe(false);
+      expect(findAll(calls, "PATCH").some((call) => call.join(" ").includes("comments/x-ok"))).toBe(true);
+      expect(stderr.join("")).toContain("claude failed:");
+    } finally {
+      process.stderr.write = original;
+    }
+  });
+
+  test("two empty POST URLs take the total-failure path", async () => {
+    const { run, calls } = harness({ emptyPostUrl: "both" });
+    await expect(postToPr(42, { ...ENV }, run, () => AT)).rejects.toThrow("all reviewer comments failed");
+    expect(findAll(calls, "PATCH")).toHaveLength(0);
+  });
+
+  test("fails before posting when the next PR round would overflow", async () => {
+    const comment = historic("claude", Number.MAX_SAFE_INTEGER, "max-round");
+    const { run, calls } = harness({ comments: [comment] });
+    await expect(postToPr(42, { ...ENV }, run, () => AT)).rejects.toThrow("safe integer");
+    expect(findAll(calls, "POST")).toHaveLength(0);
     expect(findAll(calls, "PATCH")).toHaveLength(0);
   });
 
