@@ -200,21 +200,30 @@ function comments(envelope: VerdictEnvelope): Record<"claude" | "codex", string>
   };
 }
 
+function expectCurrentJson(envelope: VerdictEnvelope, scenario: "approve" | "block"): void {
+  const current = JSON.parse(renderJson(envelope)) as VerdictEnvelope;
+  const { round, ...releasedFields } = current;
+  expect(releasedFields).toEqual(fixture[scenario].json);
+  // #25 intentionally adds the one public field absent from the frozen release:
+  // the PR-derived round must agree with comments and the posted signal.
+  expect(round).toBe(envelope.round);
+}
+
 describe("released 2026.07.28 compatibility fixtures", () => {
-  test("direct-headless approve/block JSON, exits, and per-reviewer comment markers/bodies stay frozen", async () => {
+  test("direct-headless released JSON fields, exits, and reviewer bodies stay frozen", async () => {
     expect(fixture.release).toBe("2026.07.28");
     for (const scenario of ["approve", "block"] as const) {
       const envelope = await envelopeFor("direct", scenario);
-      expect(JSON.parse(renderJson(envelope))).toEqual(fixture[scenario].json);
+      expectCurrentJson(envelope, scenario);
       expect(exitCodeFor(envelope)).toBe(fixture[scenario].exit);
       expect(comments(envelope)).toEqual(fixture[scenario].comments);
     }
   });
 
-  test("candidate observable transport produces the same frozen JSON/comments/exits", async () => {
+  test("candidate observable transport preserves the release fields plus the additive round", async () => {
     for (const scenario of ["approve", "block"] as const) {
       const envelope = await envelopeFor("observable", scenario);
-      expect(JSON.parse(renderJson(envelope))).toEqual(fixture[scenario].json);
+      expectCurrentJson(envelope, scenario);
       expect(exitCodeFor(envelope)).toBe(fixture[scenario].exit);
       expect(comments(envelope)).toEqual(fixture[scenario].comments);
     }
