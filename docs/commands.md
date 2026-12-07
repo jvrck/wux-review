@@ -17,6 +17,8 @@ Except for `--help`, `--version`, a bare `--end-session`, `reconcile`, and
 `skills show`, run
 `wux-review` from inside a git checkout. It otherwise exits with `not a git
 checkout: <cwd>` before starting either reviewer.
+From a bare repository or inside `.git/`, Git's own work-tree diagnostic is
+passed through instead.
 
 ## `check`
 `wux-review check` runs the repo's deterministic build/test gate and exits with

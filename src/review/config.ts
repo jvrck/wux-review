@@ -115,6 +115,8 @@ export async function repoRoot(): Promise<string | undefined> {
   delete environment.GIT_COMMON_DIR;
   delete environment.GIT_INDEX_FILE;
   delete environment.GIT_NAMESPACE;
+  environment.LC_ALL = "C";
+  delete environment.LANGUAGE;
   const proc = Bun.spawn(["git", "rev-parse", "--show-toplevel"], {
     stdout: "pipe",
     stderr: "pipe",
@@ -125,7 +127,7 @@ export async function repoRoot(): Promise<string | undefined> {
     if (/not a git repository/i.test(err)) return undefined;
     throw new WuxReviewError(err.trim() || "git rev-parse --show-toplevel failed");
   }
-  const reportedRoot = out.replace(/\r?\n$/, "");
+  const reportedRoot = out.replace(/\n$/, "");
   if (reportedRoot === "") return undefined;
   const [root, cwd] = await Promise.all([
     realpath(reportedRoot).catch(() => reportedRoot),
