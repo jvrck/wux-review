@@ -41,7 +41,8 @@ bounded verdict."
 | Fake-agent CI smoke | `scripts/smoke-fake-agent-wux.sh` | Green in CI with fake `claude`/`codex` (no model auth): approve, block (exit 2 + non-empty must_fix), both legs invoked + consolidated, temp-file cleanup. |
 | Real pull-request verdict | Recorded evaluation run | A bounded `block` in 171 s, exit 2, non-empty findings, and no human nudging. |
 | Real pull-request comparison | Three recorded evaluation runs | All returned actual verdicts in roughly three minutes; no timeouts; no manual-only must-fix misses. |
-| Unattended re-review loop | Seeded evaluation | A blocked change drove block → apply fix → re-review → approve; the two per-agent comments updated **in place**, and the total comment count stayed exactly two. |
+| Unattended re-review loop | Seeded evaluation | A blocked change drove block → apply fix → re-review → approve without stale findings. |
+| Per-round PR history | `test/review/post.test.ts`, CLI and MCP tests | Each round creates a new comment per reviewer, advances from PR history, preserves older bodies with superseded pointers, and recovers from a half-post. |
 
 ### Real-PR comparison detail
 
@@ -98,8 +99,10 @@ The manual interactive Wux dual-review is no longer required for every PR.
 - **`--direct`:** bypasses Wux explicitly while preserving review and verdict
   semantics; observable failures never select it automatically.
 - **`--post-to-pr <n>`:** posts one comment per reviewer, each marker-keyed
-  (`<!-- dual-review:claude|codex -->`) so a re-review updates it in place —
-  exactly one Claude and one Codex comment per PR, no duplicate pile.
+  (`<!-- dual-review:claude|codex -->`) for every round. Earlier comments remain
+  as history and point to that reviewer's replacement. PR history can advance
+  the session round; the CLI signal and both comments agree.
+  There is no posting lock, so concurrent posters can race on a round number.
 
 ## Replacement Bar — met
 
@@ -110,13 +113,13 @@ The manual interactive Wux dual-review is no longer required for every PR.
 | No manual-only must-fix misses | ✅ manual found 0 must-fix on all three; wux-review blocked 2 of 3 and missed none (caught ≥ manual) |
 | Blocked reviews preserve stdout/JSON, handled as review-blocked not crashed | ✅ exit 2 + JSON envelope |
 | Re-review converges (block → fix → approve) without stale findings | ✅ seeded evaluation |
-| `--post-to-pr` updates in place without duplicate piles | ✅ seeded evaluation (count stayed 2) |
+| `--post-to-pr` preserves per-round history and recovers from partial posting | ✅ automated post/CLI/MCP coverage |
 | Seeded + fake-agent smoke green on the headless legs | ✅ recorded evaluation and CI smoke |
 
 ## Earlier transport evaluation
 
 An earlier interactive transport evaluation proved installation, seeded cases,
-the portable skill, the Claude MCP surface, session looping, and PR-comment
-deduplication, but all four real pull-request comparisons produced **no verdict**
+the portable skill, the Claude MCP surface, session looping, and the then-current
+PR-comment deduplication, but all four real pull-request comparisons produced **no verdict**
 after a 600-second reviewer timeout at the interactive `wux send` chokepoint.
 The bounded headless legs fixed that failure; see "What changed" above.

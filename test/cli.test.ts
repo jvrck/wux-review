@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CliDeps, parseReviewArgs, runCli } from "../src/cli";
 import { DEFAULT_LENSES } from "../src/review/lenses";
+import { postToPr as postVerdictToPr } from "../src/review/post";
 import { EndSessionFailure } from "../src/review/session";
+import type { Run } from "../src/runtime/exec";
 import type { Finding, ReviewerName, ReviewResult } from "../src/review/types";
 
 const ENTRY = new URL("../src/index.ts", import.meta.url).pathname;
@@ -15,6 +17,7 @@ async function callCli(
   argv: string[],
   cwd: string,
   deps: CliDeps,
+  writeEvents?: string[],
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const out: string[] = [];
   const err: string[] = [];
@@ -23,6 +26,7 @@ async function callCli(
   const origCwd = process.cwd();
   process.chdir(cwd);
   process.stdout.write = ((chunk: string) => {
+    writeEvents?.push("stdout");
     out.push(String(chunk));
     return true;
   }) as typeof process.stdout.write;
@@ -354,28 +358,49 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
-  test("--post-to-pr posts the verdict after rendering, additively (exit still reflects the verdict)", async () => {
+  test("--post-to-pr reports the derived round on stderr but keeps it out of JSON", async () => {
     const dir = gitRepo();
-    let posted: { pr: number; verdict: string } | undefined;
+    const postedBodies: string[] = [];
+    const historic = (["claude", "codex"] as const).map((reviewer) =>
+      Buffer.from(JSON.stringify([
+        `${reviewer}-3`,
+        `https://github.com/o/r/pull/42#${reviewer}-3`,
+        `<!-- dual-review:${reviewer} -->\n<!-- dual-review:round=3 -->\n\nold`,
+      ])).toString("base64"));
+    const postRun: Run = async (cmd) => {
+      const joined = cmd.join(" ");
+      if (joined.includes("gh repo view")) return { code: 0, stdout: "o/r\n", stderr: "" };
+      if (joined.includes("gh api user")) return { code: 0, stdout: "viewer\n", stderr: "" };
+      if (cmd.includes("--paginate")) {
+        return { code: 0, stdout: joined.includes("wux-review -->") ? "" : `${historic.join("\n")}\n`, stderr: "" };
+      }
+      if (cmd.includes("POST")) {
+        const body = cmd.find((arg) => arg.startsWith("body="))!;
+        postedBodies.push(body);
+        const reviewer = body.includes("dual-review:claude") ? "claude" : "codex";
+        return { code: 0, stdout: `https://github.com/o/r/pull/42#${reviewer}-4\n`, stderr: "" };
+      }
+      if (cmd.includes("PATCH")) return { code: 0, stdout: "https://github.com/o/r/pull/42#old\n", stderr: "" };
+      throw new Error(`unexpected post command: ${joined}`);
+    };
     try {
       const { code, stdout, stderr } = await callCli(["HEAD~1", "--json", "--post-to-pr", "42"], dir, {
         runReviewers: fakeReviewers([], [finding({ file: "a.txt" })]), // a must-fix -> block
-        postToPr: async (pr, env) => {
-          posted = { pr, verdict: env.verdict };
-          return [
-            { reviewer: "claude", url: "https://github.com/o/r/pull/42#c1", round: env.round ?? 1 },
-            { reviewer: "codex", url: "https://github.com/o/r/pull/42#c2", round: env.round ?? 1 },
-          ];
-        },
+        postToPr: (pr, env) => postVerdictToPr(pr, env, postRun, () => "2026-12-07T00:00:00Z"),
       });
       expect(code).toBe(2); // verdict unchanged by posting
       expect(JSON.parse(stdout).verdict).toBe("block");
-      expect(posted).toEqual({ pr: 42, verdict: "block" });
+      expect(JSON.parse(stdout).round).toBeUndefined();
+      expect(postedBodies).toHaveLength(2);
+      for (const body of postedBodies) {
+        expect(body).toContain("<!-- dual-review:round=4 -->");
+        expect(body).toContain("— round 4 ");
+      }
       // The posted-verdict signal (round + both comment URLs) lands on stderr so it
       // never corrupts the --json verdict on stdout (#100).
-      expect(stderr).toContain("verdict posted (round 1)");
-      expect(stderr).toContain("claude https://github.com/o/r/pull/42#c1");
-      expect(stderr).toContain("codex https://github.com/o/r/pull/42#c2");
+      expect(stderr).toContain("verdict posted (round 4)");
+      expect(stderr).toContain("claude https://github.com/o/r/pull/42#claude-4");
+      expect(stderr).toContain("codex https://github.com/o/r/pull/42#codex-4");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -696,6 +721,55 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       });
       expect(code).toBe(0); // verdict's exit code preserved despite the post failure
       expect(stderr).toContain("--post-to-pr failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("writes the verdict to stdout before waiting for --post-to-pr", async () => {
+    const dir = gitRepo();
+    const events: string[] = [];
+    try {
+      const { code } = await callCli(["HEAD~1", "--json", "--post-to-pr", "42"], dir, {
+        runReviewers: fakeReviewers([], []),
+        postToPr: async () => {
+          events.push("post");
+          return [];
+        },
+      }, events);
+      expect(code).toBe(0);
+      expect(events.slice(0, 2)).toEqual(["stdout", "post"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the final signal calls a one-leg result partially posted and names the failure", async () => {
+    const dir = gitRepo();
+    const postRun: Run = async (cmd) => {
+      const joined = cmd.join(" ");
+      if (joined.includes("gh repo view")) return { code: 0, stdout: "o/r\n", stderr: "" };
+      if (joined.includes("gh api user")) return { code: 0, stdout: "viewer\n", stderr: "" };
+      if (cmd.includes("--paginate")) return { code: 0, stdout: "", stderr: "" };
+      if (cmd.includes("POST")) {
+        const body = cmd.find((arg) => arg.startsWith("body="))!;
+        return body.includes("dual-review:claude")
+          ? { code: 0, stdout: "\n", stderr: "" }
+          : { code: 0, stdout: "https://github.com/o/r/pull/42#codex-1\n", stderr: "" };
+      }
+      throw new Error(`unexpected post command: ${joined}`);
+    };
+    try {
+      const { code, stderr } = await callCli(["HEAD~1", "--json", "--post-to-pr", "42"], dir, {
+        runReviewers: fakeReviewers([], []),
+        postToPr: (pr, env) => postVerdictToPr(pr, env, postRun, () => "2026-12-07T00:00:00Z"),
+      });
+      expect(code).toBe(0);
+      const finalLine = stderr.trim().split("\n").at(-1)!;
+      expect(finalLine).toContain("verdict partially posted (round 1)");
+      expect(finalLine).toContain("codex https://github.com/o/r/pull/42#codex-1");
+      expect(finalLine).toContain("claude failed:");
+      expect(finalLine).not.toContain("verdict posted (round 1)");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -11,6 +11,19 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+### Changed
+
+- **Per-round pull-request comments.** `--post-to-pr` now creates a new Claude
+  comment and a new Codex comment for every review round, preserving earlier
+  comments as an audit trail with reviewer-specific superseded pointers. The
+  posted round advances from PR history when necessary and is consistent across
+  comment headers, hidden keys, and stderr. Interrupted two-leg posts remain
+  recoverable; unreadable owned history or a total two-leg POST failure now fails
+  the post loudly without changing the verdict or exit code. Concurrent posters
+  are not locked and can race on a round number.
+  CRLF comment bodies retain their line endings, empty comment URLs are failures,
+  round overflow fails before writes, and half-post signals are explicitly partial.
+
 ### Fixed
 
 - **Pinned pull-request reviews.** A plain `--pr <n>` run from a checkout on a

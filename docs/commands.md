@@ -67,7 +67,7 @@ reviewers:
 | `--pr <n>` | Review PR `<n>` instead of a local ref (mutually exclusive with `<ref>`). If GitHub declines an oversized diff, wux-review uses the local `base...head` range when its commits and merge base are already available. It never fetches automatically; a raw preflight and one local batch check confirm required range objects, including a missing tree named by the preflight, before it prints the fetch hint. Gitlinks are not checked in the superproject object store, and corrupt-object diagnostics remain Git errors. Partial clones require Git 2.45 or newer and use `--no-lazy-fetch` to avoid downloading promised objects. Older Git fails before traversal. |
 | `--expect-head <sha>` | With `--pr`, wait up to 60 seconds for the PR head to reach this full SHA before fetching its diff. Set `.wux-review.yml` `pr_head_wait_ms` to shorten that bounded wait. If omitted while the checkout is on the PR branch, local `HEAD` is used; otherwise stderr notes that GitHub's current head will be reviewed without an expectation. A failed or malformed PR metadata lookup fails before fetching a diff. |
 | `--lenses <list>` | Comma-separated lens-set override. The default set is `correctness`, `edge-cases`, `security`, `regression`, `clarity`; `default` expands to that set. |
-| `--post-to-pr <n>` | Also post the consolidated findings as a PR comment on PR `<n>`. |
+| `--post-to-pr <n>` | Post one new Claude comment and one new Codex comment for this review round on PR `<n>`. |
 | `--session <id>` | Use a stable id for the run (names each leg's temp files); re-review with the same id reviews the current diff fresh. |
 | `--end-session` | With `--session <id>`, stop that session's recorded reviewer children and exit (cleanup). |
 | `--refutations <file>` | JSON file of findings the worker has refuted with evidence; see [Refuting a finding](#refuting-a-finding). |
@@ -136,30 +136,47 @@ demoted, never deleted; a genuinely new must-fix, or one with new runnable
 proof, still blocks the verdict.
 
 `--post-to-pr` is additive: it never changes the review verdict or edits code.
-It posts **one comment per reviewer** — Claude and Codex — each keyed by a hidden
-marker (`<!-- dual-review:claude -->` / `<!-- dual-review:codex -->`) so a
-re-review updates that reviewer's comment in place: exactly one Claude and one
-Codex comment per PR, never a duplicate pile. If posting fails, the CLI prints a
-warning and still exits according to the review verdict. The reviewed target and
-the destination PR can differ, so controlled proof runs can post to a dedicated
-PR while reviewing the same PR diff.
+It posts **one new comment per reviewer per round** — Claude and Codex — and
+keeps every earlier round as review history. The first line remains the stable
+reviewer marker (`<!-- dual-review:claude -->` / `<!-- dual-review:codex -->`);
+the second line is `<!-- dual-review:round=N -->`. After a new comment lands,
+each unsuperseded older comment for that reviewer gains exactly one line near
+its top: `> Superseded by round N: <url>`. Only comments owned by the current
+GitHub viewer are read or changed.
 
-**Detecting a fresh verdict (upsert semantics).** Because the comments are
-updated in place, the PR's wux-review comment **count stays 2 across every round** —
-so a new comment never appears to signal a completed re-review. Each comment
-instead opens with a visible header line:
+If one reviewer comment posts and the other fails, the successful comment and
+its older-comment pointers remain valid, stderr names the posted URL and the
+failed leg, and a retry advances to the next PR-derived round. Pointer-edit
+failures are warnings; they do not undo a successful new comment. Posting never
+changes the review exit code. The reviewed target and destination PR can differ,
+so controlled proof runs can post to a dedicated PR while reviewing the same
+PR diff.
+
+If this viewer's existing wux-review history is unreadable, posting fails before
+creating a new comment because the next round cannot be claimed honestly. A
+total two-leg POST failure is also reported as a failed post. In both cases the
+already-emitted verdict and its exit code are unaffected.
+CRLF history is preserved when pointers are added; an empty GitHub comment URL,
+an unsafe next-round overflow, or unreadable history fails before accepting the
+affected post. A one-leg failure is reported as `verdict partially posted`.
+
+Each new comment opens with a visible header line:
 
 ```
 **Dual-review (codex) — round 2 · head abcdef012345 · updated 2026-07-24T04:51:24Z · verdict: must-fix**
 ```
 
-Detect a new verdict by the **round number** (or the comment `updatedAt` / the
-header timestamp), never by the comment count. The `head` is the reviewed PR
-commit (shortened in the header and full in `--json`). `round` comes from the
-`--session` state (round 1 on the first review of a session or a one-shot;
-incremented each re-review), and the header `verdict` is that leg's own
-`clean`/`must-fix`. The HTML marker keys are unchanged, so marker-grep tooling is
-unaffected.
+The posted round is the greater of the session round and one more than the
+highest round already found in the PR's own comments, so PR history can raise a
+session round but never lower it. The round appears in the PR comment header,
+hidden key, and `verdict posted (round N)` stderr line; it does not appear in
+`--json`, whose envelope is unchanged. The `head` is the reviewed PR commit
+(shortened in the header and full in `--json`), and the header `verdict` is that
+leg's own `clean`/`must-fix`.
+
+Round allocation is intentionally lightweight: there is no lock or daemon.
+Concurrent posters can race and produce duplicate round numbers, so serialize
+posting for a PR when exact round uniqueness matters.
 
 On completion the CLI prints a positive posted-verdict signal to **stderr** (so it
 never corrupts the machine-readable `--json` verdict on stdout):
@@ -168,8 +185,8 @@ never corrupts the machine-readable `--json` verdict on stdout):
 wux-review: verdict posted (round 2, head abcdef012345) — claude <url> · codex <url>
 ```
 
-so a driving session gets a definitive "verdict posted (round N)" with both
-comment URLs without polling the PR.
+so a driving session gets a definitive "verdict posted (round N)" with the
+successfully posted comment URLs without polling the PR.
 
 ## Observable execution (default)
 

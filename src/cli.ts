@@ -242,11 +242,10 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       process.removeListener("SIGTERM", interruptParent);
     }
   }
+  // Emit the verdict before the optional network side effect. Posting is additive:
+  // a slow or failed GitHub call must not delay or suppress the completed review.
   process.stdout.write(`${opts.json ? renderJson(envelope) : renderHuman(envelope)}\n`);
 
-  // Optional, additive: post the findings to a PR. The verdict has already been
-  // emitted above, so a post failure is a warning — it must NOT change the
-  // review's exit code (which reflects the verdict, not the side effect).
   if (opts.postToPr !== undefined) {
     const postToPr = deps.postToPr ?? defaultPostToPr;
     try {
@@ -254,16 +253,20 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       // void-returning injected stub) can never turn a successful post into a CLI
       // crash on `.length` — the signal is simply skipped.
       const posted = (await postToPr(opts.postToPr, envelope)) ?? [];
-      // Positive posted-verdict signal (#100): the per-leg comments are upserted in
-      // place, so the PR's comment count never changes to signal a fresh verdict.
-      // This line names the round and both comment URLs so a driving session gets a
+      // Positive posted-verdict signal (#100): this line names the round and the
+      // newly posted comment URLs so a driving session gets a
       // definitive "verdict posted (round N)" without polling the PR. It goes to
       // stderr, not stdout, so it never corrupts the machine-readable --json verdict.
       if (posted.length > 0) {
         const round = posted[0]!.round;
-        const legs = posted.map((p) => `${p.reviewer} ${p.url}`).join(" · ");
+        const failures = posted.flatMap((result) => result.failures ?? []);
+        const legs = [
+          ...posted.map((p) => `${p.reviewer} ${p.url}`),
+          ...failures.map((failure) => `${failure.reviewer} failed: ${failure.error}`),
+        ].join(" · ");
         const head = envelope.head === undefined ? "" : `, head ${envelope.head.slice(0, 12)}`;
-        process.stderr.write(`wux-review: verdict posted (round ${round}${head}) — ${legs}\n`);
+        const qualifier = failures.length === 0 ? "posted" : "partially posted";
+        process.stderr.write(`wux-review: verdict ${qualifier} (round ${round}${head}) — ${legs}\n`);
       }
     } catch (err) {
       const message = err instanceof WuxReviewError ? err.message : (err as Error).message;

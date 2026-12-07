@@ -22,6 +22,9 @@ wux-review <target> --json                  # e.g. wux-review --pr 42 --json
 # optionally also post the findings to the PR:
 wux-review <target> --json --post-to-pr <n>
 ```
+PR posting creates a new Claude comment and a new Codex comment for each round;
+older comments remain as history and point to their reviewer-specific successor.
+
 For a review → fix → re-review loop, pick a stable `--session <id>` up front and pass it on **every** run, including the first — that is what makes each re-review context-aware (see step 3). Use an id **unique to this review** (e.g. `<repo>-pr<n>`): ids share a per-host namespace, so a bare `<n>` could collide with another repo's loop and cross-feed its prior findings. A one-off review with no loop can omit it.
 
 `wux-review` spawns two equal, independent reviewers (Claude + Codex), feeds each the same diff and lens set, and returns one consolidated verdict:

@@ -3,11 +3,12 @@ import { WuxReviewError } from "../runtime/errors";
 import type { ConsolidatedFinding, VerdictEnvelope } from "./consolidate";
 import type { ReviewerName, Severity } from "./types";
 
-// One comment per reviewer, each keyed by its own hidden marker so a re-review
-// updates that reviewer's comment in place — exactly one Claude and one Codex
-// comment per PR, never a duplicate pile.
+// One new comment per reviewer per posted round. Earlier comments stay as the
+// audit trail and receive a short pointer to their replacement.
 const REVIEWERS: ReviewerName[] = ["claude", "codex"];
 const markerFor = (reviewer: ReviewerName): string => `<!-- dual-review:${reviewer} -->`;
+const ROUND_MARKER_PREFIX = "<!-- dual-review:round=";
+const SUPERSEDED = /^> Superseded by round \d+: /;
 // The pre-#62 single-comment marker. Swept on post so upgrading from the old
 // consolidated comment to the per-agent comments leaves no orphan behind.
 const LEGACY_MARKER = "<!-- wux-review -->";
@@ -15,16 +16,25 @@ const LEGACY_MARKER = "<!-- wux-review -->";
 // The positive per-leg result of a post: which reviewer, the comment URL it
 // landed at (from `.html_url`), and the round it carried (#100). The CLI prints
 // these as a "verdict posted (round N)" signal so a driving session gets a clear
-// completion signal without polling the PR — the upsert edits comments in place,
-// so the PR's comment count never changes to signal a new verdict.
+// completion signal with the fresh URLs and without polling the PR.
 export interface PostResult {
   reviewer: ReviewerName;
   url: string;
   round: number;
+  failures?: Array<{ reviewer: ReviewerName; error: string }>;
 }
 
-// Post per-agent findings as one comment per reviewer, updating each in place if
-// it already exists. Additive: never changes the verdict and never edits code.
+interface HistoricComment {
+  id: string;
+  url: string;
+  body: string;
+  reviewer: ReviewerName;
+  round: number;
+}
+
+// Post one new comment per reviewer for this round. Additive: never changes the
+// verdict and never edits code. PR history is authoritative when it has advanced
+// beyond the review session, so every posted representation uses one round.
 // `run` is injected so the gh boundary is mockable; `now` supplies the header's
 // "updated" timestamp (injected so tests are deterministic). Returns each leg's
 // comment URL + round (#100).
@@ -46,20 +56,56 @@ export async function postToPr(
   // GitHub usernames are `[A-Za-z0-9-]`, so embedding the viewer login is safe.
   const viewer = (await capture(run, ["gh", "api", "user", "--jq", ".login"])).trim();
 
-  // Remove any legacy consolidated comment first, so an upgrade ends with exactly
-  // one Claude and one Codex comment — no orphaned old comment alongside them.
-  await removeLegacyComments(run, repo, viewer, pr);
+  const history = await listHistoricComments(run, repo, viewer, pr);
+  const previousRound = history.reduce((max, comment) => Math.max(max, comment.round), 0);
+  if (previousRound === Number.MAX_SAFE_INTEGER) {
+    throw new WuxReviewError("--post-to-pr: next round exceeds the maximum safe integer");
+  }
+  const round = Math.max(envelope.round ?? 1, previousRound + 1);
+  if (!Number.isSafeInteger(round) || round < 1) {
+    throw new WuxReviewError(`--post-to-pr: round must be a positive safe integer (received ${round})`);
+  }
 
-  // One "updated" stamp for both legs of this post (they land together), and the
-  // round from the envelope (absent → round 1, e.g. a one-shot --post-to-pr).
+  // Sweep pre-#62 consolidated comments only after all round history is valid,
+  // so an unreadable-history failure leaves the PR completely unchanged.
+  await removeLegacyComments(run, repo, viewer, pr);
   const updatedAt = now();
-  const round = envelope.round ?? 1;
   const results: PostResult[] = [];
+  const failures = new Map<ReviewerName, string>();
+  const postedEnvelope = { ...envelope, round };
   for (const reviewer of REVIEWERS) {
     const marker = markerFor(reviewer);
-    const body = `${marker}\n\n${renderAgentComment(envelope, reviewer, updatedAt)}`;
-    const url = await upsertComment(run, repo, viewer, pr, marker, body);
-    results.push({ reviewer, url, round });
+    const body = `${marker}\n<!-- dual-review:round=${round} -->\n\n${renderAgentComment(postedEnvelope, reviewer, updatedAt)}`;
+    try {
+      const url = (
+        await capture(run, [
+          "gh", "api", "-X", "POST", `repos/${repo}/issues/${pr}/comments`,
+          "-f", `body=${body}`, "--jq", ".html_url",
+        ])
+      ).trim();
+      if (url === "") {
+        throw new WuxReviewError(`${reviewer} POST returned an empty .html_url`);
+      }
+      results.push({ reviewer, url, round });
+      await pointOlderComments(run, repo, reviewer, round, url, history);
+    } catch (err) {
+      failures.set(reviewer, errorDetail(err));
+    }
+  }
+  if (results.length > 0) {
+    // Keep the caller's in-memory presentation aid aligned with the posted round.
+    envelope.round = round;
+  }
+  const status = REVIEWERS.map((reviewer) => {
+    const posted = results.find((result) => result.reviewer === reviewer);
+    return posted === undefined ? `${reviewer} failed: ${failures.get(reviewer)}` : `${reviewer} posted ${posted.url}`;
+  }).join("; ");
+  if (results.length === 0) {
+    throw new WuxReviewError(`all reviewer comments failed: ${status}`);
+  }
+  if (failures.size > 0) {
+    results[0]!.failures = [...failures].map(([reviewer, error]) => ({ reviewer, error }));
+    process.stderr.write(`wux-review: --post-to-pr partial result: ${status}\n`);
   }
   return results;
 }
@@ -86,37 +132,93 @@ async function removeLegacyComments(run: Run, repo: string, viewer: string, pr: 
   }
 }
 
-// Find this viewer's existing comment for the marker and PATCH it, else POST a
-// new one. Streams matching ids across all pages and picks the last locally
-// (some gh versions reject `--slurp` with `--jq`, so keep pagination compatible).
-// Returns the resulting comment's `.html_url` (#100), so the caller can surface it.
-async function upsertComment(
+// Read all of this viewer's per-reviewer comments losslessly. Base64 keeps each
+// id/url/body tuple on one line across gh's paginated stream. An unreadable owned
+// comment makes round allocation untrustworthy, so fail before posting anything.
+async function listHistoricComments(
   run: Run,
   repo: string,
   viewer: string,
   pr: number,
-  marker: string,
-  body: string,
-): Promise<string> {
-  const existing = (
-    await capture(run, [
-      "gh",
-      "api",
-      `repos/${repo}/issues/${pr}/comments`,
-      "--paginate",
-      "--jq",
-      `.[] | select((.body | startswith("${marker}")) and .user.login == "${viewer}") | .id`,
-    ])
-  )
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .at(-1);
+): Promise<HistoricComment[]> {
+  const output = await capture(run, [
+    "gh", "api", `repos/${repo}/issues/${pr}/comments`, "--paginate", "--jq",
+    `.[] | select((.body | startswith("<!-- dual-review:")) and .user.login == "${viewer}") | [.id, .html_url, .body] | @base64`,
+  ]);
+  const comments: HistoricComment[] = [];
+  for (const [index, row] of output.split(/\r?\n/).filter(Boolean).entries()) {
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(row, "base64").toString("utf8"));
+      const validId = Array.isArray(parsed) && (typeof parsed[0] === "string" || typeof parsed[0] === "number");
+      if (!Array.isArray(parsed) || parsed.length !== 3 || !validId || typeof parsed[1] !== "string") {
+        throw new WuxReviewError(`unreadable owned historic comment row ${index + 1}: expected [id, url, body]`);
+      }
+      const id = String(parsed[0]);
+      const url = parsed[1];
+      if (typeof parsed[2] !== "string") {
+        throw historicCommentError(id, url, "body is not readable text");
+      }
+      const body = parsed[2];
+      const lines = body.split(/\r?\n/);
+      const firstLine = lines[0] ?? "";
+      const reviewer = REVIEWERS.find((candidate) => firstLine === markerFor(candidate));
+      if (reviewer === undefined) {
+        throw historicCommentError(id, url, `unknown reviewer marker: ${firstLine || "(empty)"}`);
+      }
+      // Numbered marker wins. Pre-numbering comments fall back to their visible
+      // header, or round 1 if even that old header had no number. Taking the max
+      // later means a legacy Claude+Codex pair counts as one round, not two.
+      const pointerOffset = SUPERSEDED.test(lines[1] ?? "") ? 1 : 0;
+      const roundKey = lines[1 + pointerOffset];
+      const markerRound = roundKey?.match(/^<!-- dual-review:round=(\d+) -->$/)?.[1];
+      if (roundKey?.startsWith(ROUND_MARKER_PREFIX) === true && markerRound === undefined) {
+        throw historicCommentError(id, url, `invalid round key: ${roundKey}`);
+      }
+      const headerRound = lines
+        .map((line) => line.match(/^\*\*Dual-review \((?:claude|codex)\) — round (\d+)\b/)?.[1])
+        .find((value) => value !== undefined);
+      const round = Number(markerRound ?? headerRound ?? "1");
+      if (!Number.isSafeInteger(round) || round < 1) {
+        throw historicCommentError(id, url, `round is out of range: ${markerRound ?? headerRound}`);
+      }
+      comments.push({ id, url, body, reviewer, round });
+    } catch (err) {
+      if (err instanceof WuxReviewError) throw err;
+      throw new WuxReviewError(`unreadable owned historic comment row ${index + 1}: ${errorDetail(err)}`);
+    }
+  }
+  return comments;
+}
 
-  const write = existing
-    ? ["gh", "api", "-X", "PATCH", `repos/${repo}/issues/comments/${existing}`, "-f", `body=${body}`, "--jq", ".html_url"]
-    : ["gh", "api", "-X", "POST", `repos/${repo}/issues/${pr}/comments`, "-f", `body=${body}`, "--jq", ".html_url"];
-  return (await capture(run, write)).trim();
+async function pointOlderComments(
+  run: Run,
+  repo: string,
+  reviewer: ReviewerName,
+  round: number,
+  url: string,
+  history: HistoricComment[],
+): Promise<void> {
+  for (const comment of history) {
+    const lines = comment.body.split(/\r?\n/);
+    const pointerLine = lines[1] ?? "";
+    if (comment.reviewer !== reviewer || comment.round >= round || SUPERSEDED.test(pointerLine)) continue;
+    const lineBreak = comment.body.match(/\r?\n/);
+    const newline = lineBreak?.index ?? -1;
+    const eol = lineBreak?.[0] ?? "\n";
+    const body = newline < 0
+      ? `${comment.body}\n> Superseded by round ${round}: ${url}`
+      : `${comment.body.slice(0, newline)}${eol}> Superseded by round ${round}: ${url}${eol}${comment.body.slice(newline + eol.length)}`;
+    try {
+      await capture(run, [
+        "gh", "api", "-X", "PATCH", `repos/${repo}/issues/comments/${comment.id}`,
+        "-f", `body=${body}`, "--jq", ".html_url",
+      ]);
+    } catch (err) {
+      process.stderr.write(
+        `wux-review: --post-to-pr could not mark ${reviewer} comment ${comment.id} superseded: ${errorDetail(err)}\n`,
+      );
+    }
+  }
 }
 
 // Render one reviewer's section of the verdict: that reviewer's own verdict and
@@ -124,8 +226,8 @@ async function upsertComment(
 // not the consolidated max — so a reviewer is never shown an escalated severity
 // in its own comment. A finding both raised shows `raised by claude, codex`, so
 // cross-agreement stays visible in each comment. `updatedAt` (an ISO timestamp)
-// and the envelope's round drive the visible header line (#100) that makes an
-// in-place re-review edit detectable without diffing bodies.
+// and the envelope's round drive the visible header line (#100) on each new
+// per-round comment.
 export function renderAgentComment(envelope: VerdictEnvelope, reviewer: ReviewerName, updatedAt: string): string {
   // Walk the consolidated buckets and re-file each of this reviewer's findings
   // under its OWN severity (perReviewer), falling back to the consolidated bucket
@@ -148,10 +250,8 @@ export function renderAgentComment(envelope: VerdictEnvelope, reviewer: Reviewer
   }
 
   const lines: string[] = [];
-  // Visible header (#100): round number, updated-at, and this leg's verdict. Since
-  // the comment is upserted in place (the count never changes), this is how a
-  // human or orchestrator detects a fresh re-review verdict — by the round marker /
-  // updated timestamp, never by a new comment appearing.
+  // Visible header (#100): round number, updated-at, and this leg's verdict. A
+  // human or orchestrator can pair it with the hidden round key on the comment.
   const headerVerdict = envelope.reviewers[reviewer] === "block" ? "must-fix" : "clean";
   const head = envelope.head === undefined ? "" : ` · head ${envelope.head.slice(0, 12)}`;
   lines.push(`**Dual-review (${reviewer}) — round ${envelope.round ?? 1}${head} · updated ${updatedAt} · verdict: ${headerVerdict}**`);
@@ -212,4 +312,12 @@ async function capture(run: Run, cmd: string[]): Promise<string> {
     throw new WuxReviewError(`${label}: ${detail}`);
   }
   return result.stdout;
+}
+
+function errorDetail(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function historicCommentError(id: string, url: string, reason: string): WuxReviewError {
+  return new WuxReviewError(`unreadable owned historic comment ${id} (${url}): ${reason}`);
 }
