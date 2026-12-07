@@ -354,7 +354,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
-  test("--post-to-pr derives the posted round before rendering JSON (exit still reflects the verdict)", async () => {
+  test("--post-to-pr reports the derived round on stderr but keeps it out of JSON", async () => {
     const dir = gitRepo();
     let posted: { pr: number; verdict: string } | undefined;
     try {
@@ -371,7 +371,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       });
       expect(code).toBe(2); // verdict unchanged by posting
       expect(JSON.parse(stdout).verdict).toBe("block");
-      expect(JSON.parse(stdout).round).toBe(4);
+      expect(JSON.parse(stdout).round).toBeUndefined();
       expect(posted).toEqual({ pr: 42, verdict: "block" });
       // The posted-verdict signal (round + both comment URLs) lands on stderr so it
       // never corrupts the --json verdict on stdout (#100).

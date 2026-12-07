@@ -34,12 +34,13 @@ describe("renderJson", () => {
     expect(Object.keys(parsed)).toEqual(["verdict", "must_fix", "nice_fix", "nits", "reviewers", "session"]);
   });
 
-  test("includes the posted `round` so the JSON envelope agrees with PR comments", () => {
+  test("omits the out-of-band `round` field (#100) — the --json envelope shape is unchanged", () => {
     const env: VerdictEnvelope = { ...blockEnv, round: 7 };
     const json = renderJson(env);
+    expect(json).not.toContain("round"); // the presentation aid never leaks into --json
     const parsed = JSON.parse(json);
-    expect(parsed.round).toBe(7);
-    expect(Object.keys(parsed)).toEqual(["verdict", "must_fix", "nice_fix", "nits", "reviewers", "session", "round"]);
+    expect(parsed.round).toBeUndefined();
+    expect(Object.keys(parsed)).toEqual(["verdict", "must_fix", "nice_fix", "nits", "reviewers", "session"]);
   });
 
   test("omits the out-of-band persistentUnproven tag from --json (#101)", () => {
