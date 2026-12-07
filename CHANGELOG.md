@@ -11,6 +11,19 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+### Fixed
+
+- **Pinned pull-request reviews.** A plain `--pr <n>` run from a checkout on a
+  same-repository PR's head branch now pins to local `HEAD` and waits for that
+  commit to reach GitHub, failing after the bounded wait if it never lands.
+  `--expect-head` overrides that default. Expected SHAs are normalized before
+  comparison, a mid-fetch head change can no longer replace an explicit or
+  local-branch expectation, and local HEAD is never inferred for a pull request
+  from a fork. A failed or malformed PR metadata lookup or local branch lookup
+  now fails before diff acquisition or reviewer launch, and an inferred local
+  HEAD must be a full commit SHA. The reviewed SHA is recorded in JSON, PR
+  comments, and the posted-verdict output.
+
 ## 2026.11.17
 
 ### Fixed
