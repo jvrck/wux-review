@@ -150,6 +150,41 @@ async function withFailingGit<T>(message: string, fn: () => Promise<T>): Promise
   }
 }
 
+async function withLocaleSensitiveGit<T>(fn: () => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), "wuxr-locale-git-"));
+  const git = join(dir, "git");
+  const previousPath = process.env.PATH;
+  writeFileSync(git, `#!/bin/sh
+if [ "\${LC_ALL-}" = C ] && [ -z "\${LANGUAGE+x}" ]; then
+  printf '%s\n' 'fatal: not a git repository (or any of the parent directories): .git' >&2
+else
+  printf '%s\n' 'fatal: Kein Git-Repository (oder eines der Elternverzeichnisse): .git' >&2
+fi
+exit 128
+`);
+  chmodSync(git, 0o755);
+  process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`;
+  try {
+    return await fn();
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const supportsCarriageReturnPaths = (() => {
+  const parent = mkdtempSync(join(tmpdir(), "wuxr-cr-path-probe-"));
+  try {
+    mkdirSync(join(parent, "probe\r"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+})();
+
 test("--help prints usage covering every documented flag and exits 0", async () => {
   const { code, stdout } = await run(["--help"]);
   expect(code).toBe(0);
@@ -313,6 +348,63 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       expect(reviewerCalls).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("git discovery is locale-stable and starts no reviewer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wuxr-no-git-locale-"));
+    const cwd = realpathSync(dir);
+    const previousLcAll = process.env.LC_ALL;
+    const previousLanguage = process.env.LANGUAGE;
+    let reviewerCalls = 0;
+    process.env.LC_ALL = "de_DE.UTF-8";
+    process.env.LANGUAGE = "de";
+    try {
+      const result = await withLocaleSensitiveGit(() => callCli(["HEAD~1"], cwd, {
+        runReviewers: async () => {
+          reviewerCalls += 1;
+          throw new Error("reviewers must not start outside a git checkout");
+        },
+      }));
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe(`wux-review: not a git checkout: ${cwd}\n`);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      if (previousLcAll === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = previousLcAll;
+      if (previousLanguage === undefined) delete process.env.LANGUAGE;
+      else process.env.LANGUAGE = previousLanguage;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("bare repositories and .git directories retain Git's work-tree diagnostic", async () => {
+    const repo = gitRepo();
+    const bare = mkdtempSync(join(tmpdir(), "wuxr-bare-"));
+    const initialized = Bun.spawnSync(["git", "init", "--bare", "-q"], { cwd: bare });
+    expect(initialized.exitCode).toBe(0);
+    let reviewerCalls = 0;
+    try {
+      for (const cwd of [bare, realpathSync(join(repo, ".git"))]) {
+        const git = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd });
+        expect(git.exitCode).not.toBe(0);
+        const gitMessage = git.stderr.toString().trim();
+        expect(gitMessage).toContain("must be run in a work tree");
+
+        const result = await callCli(["HEAD~1"], cwd, {
+          runReviewers: async () => {
+            reviewerCalls += 1;
+            throw new Error("reviewers must not start without a work tree");
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stderr).toBe(`wux-review: ${gitMessage}\n`);
+        expect(result.stderr).not.toContain("not a git checkout");
+      }
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 
@@ -628,6 +720,23 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       }
     }
   });
+
+  test.skipIf(!supportsCarriageReturnPaths)(
+    "the checkout guard preserves a trailing carriage return (skipped when the filesystem refuses carriage-return names)",
+    async () => {
+      const original = gitRepo();
+      const repo = `${original}\r`;
+      renameSync(original, repo);
+      try {
+        const result = await callCli(["HEAD~1", "--direct", "--json"], repo, {
+          runReviewers: fakeReviewers([], []),
+        });
+        expect(result.code).toBe(0);
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("a clean review prints the approve envelope and exits 0 (--json)", async () => {
     const dir = gitRepo();
