@@ -214,6 +214,11 @@ describe("postToPr", () => {
         body: "<!-- dual-review:other -->\n<!-- dual-review:round=3 -->\n\nbody",
       },
       {
+        id: "out-of-range",
+        url: "https://github.test/comments/out-of-range",
+        body: "<!-- dual-review:codex -->\n<!-- dual-review:round=0 -->\n\nbody",
+      },
+      {
         id: "garbage-body",
         url: "https://github.test/comments/garbage-body",
         body: "garbage",
