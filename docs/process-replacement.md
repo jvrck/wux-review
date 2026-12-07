@@ -100,7 +100,7 @@ The manual interactive Wux dual-review is no longer required for every PR.
 - **`--post-to-pr <n>`:** posts one comment per reviewer, each marker-keyed
   (`<!-- dual-review:claude|codex -->`) for every round. Earlier comments remain
   as history and point to that reviewer's replacement. PR history can advance
-  the session round; the JSON envelope, CLI signal, and both comments agree.
+  the session round; the CLI signal and both comments agree.
   There is no posting lock, so concurrent posters can race on a round number.
 
 ## Replacement Bar — met
