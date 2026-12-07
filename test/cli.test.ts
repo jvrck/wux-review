@@ -354,7 +354,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
-  test("--post-to-pr posts the verdict after rendering, additively (exit still reflects the verdict)", async () => {
+  test("--post-to-pr derives the posted round before rendering JSON (exit still reflects the verdict)", async () => {
     const dir = gitRepo();
     let posted: { pr: number; verdict: string } | undefined;
     try {
@@ -362,18 +362,20 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         runReviewers: fakeReviewers([], [finding({ file: "a.txt" })]), // a must-fix -> block
         postToPr: async (pr, env) => {
           posted = { pr, verdict: env.verdict };
+          env.round = 4; // emulate PR history advancing beyond the session round
           return [
-            { reviewer: "claude", url: "https://github.com/o/r/pull/42#c1", round: env.round ?? 1 },
-            { reviewer: "codex", url: "https://github.com/o/r/pull/42#c2", round: env.round ?? 1 },
+            { reviewer: "claude", url: "https://github.com/o/r/pull/42#c1", round: 4 },
+            { reviewer: "codex", url: "https://github.com/o/r/pull/42#c2", round: 4 },
           ];
         },
       });
       expect(code).toBe(2); // verdict unchanged by posting
       expect(JSON.parse(stdout).verdict).toBe("block");
+      expect(JSON.parse(stdout).round).toBe(4);
       expect(posted).toEqual({ pr: 42, verdict: "block" });
       // The posted-verdict signal (round + both comment URLs) lands on stderr so it
       // never corrupts the --json verdict on stdout (#100).
-      expect(stderr).toContain("verdict posted (round 1)");
+      expect(stderr).toContain("verdict posted (round 4)");
       expect(stderr).toContain("claude https://github.com/o/r/pull/42#c1");
       expect(stderr).toContain("codex https://github.com/o/r/pull/42#c2");
     } finally {

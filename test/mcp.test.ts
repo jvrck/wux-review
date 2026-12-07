@@ -220,14 +220,16 @@ describe("review_diff MCP server", () => {
           runReviewers: fakeReviewers([], []),
           postToPr: async (pr, env) => {
             posted = { pr, verdict: env.verdict };
+            env.round = 6; // emulate PR history advancing beyond session state
             return [
-              { reviewer: "claude", url: "https://x/1", round: env.round ?? 1 },
-              { reviewer: "codex", url: "https://x/2", round: env.round ?? 1 },
+              { reviewer: "claude", url: "https://x/1", round: 6 },
+              { reviewer: "codex", url: "https://x/2", round: 6 },
             ];
           },
         },
         async (client) => {
-          await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
+          const result = await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
+          expect(JSON.parse(textOf(result)).round).toBe(6);
         },
       );
       expect(posted).toEqual({ pr: 7, verdict: "approve" });
