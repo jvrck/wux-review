@@ -19,16 +19,19 @@ const ENV: VerdictEnvelope = {
 
 interface HistoricComment {
   id: string;
+  url: string;
   body: string;
 }
 
 const historic = (reviewer: "claude" | "codex", round: number, id = `${reviewer}-${round}`): HistoricComment => ({
   id,
+  url: `https://github.test/comments/${id}`,
   body: `<!-- dual-review:${reviewer} -->\n<!-- dual-review:round=${round} -->\n\n**Dual-review (${reviewer}) — round ${round} · updated old · verdict: clean**\n\nold ${reviewer} ${round}`,
 });
 
 const legacyHistoric = (reviewer: "claude" | "codex", round: number, id = `${reviewer}-legacy`): HistoricComment => ({
   id,
+  url: `https://github.test/comments/${id}`,
   body: `<!-- dual-review:${reviewer} -->\n\n**Dual-review (${reviewer}) — round ${round} · updated old · verdict: clean**\n\nlegacy ${reviewer}`,
 });
 
@@ -37,8 +40,7 @@ const legacyHistoric = (reviewer: "claude" | "codex", round: number, id = `${rev
 function harness(options: {
   comments?: HistoricComment[];
   legacyIds?: string[];
-  malformedHistory?: string[];
-  failPost?: "claude" | "codex";
+  failPost?: "claude" | "codex" | "both";
   failPatchIds?: string[];
 } = {}) {
   const calls: string[][] = [];
@@ -49,12 +51,14 @@ function harness(options: {
     if (joined.includes("gh api user")) return ok("jvrck\n");
     if (joined.includes("--paginate")) {
       if (joined.includes("wux-review -->")) return ok(`${(options.legacyIds ?? []).join("\n")}\n`);
-      const rows = (options.comments ?? []).map((c) => Buffer.from(JSON.stringify([c.id, c.body])).toString("base64"));
-      return ok([...rows, ...(options.malformedHistory ?? [])].join("\n"));
+      const rows = (options.comments ?? []).map((c) => Buffer.from(JSON.stringify([c.id, c.url, c.body])).toString("base64"));
+      return ok(rows.join("\n"));
     }
     if (cmd.includes("POST")) {
       const reviewer = bodyArg(cmd).includes("dual-review:claude") ? "claude" : "codex";
-      if (options.failPost === reviewer) return { code: 1, stdout: "", stderr: `${reviewer} exploded` };
+      if (options.failPost === reviewer || options.failPost === "both") {
+        return { code: 1, stdout: "", stderr: `${reviewer}: nested failure` };
+      }
       return ok(`https://github.test/comments/new-${reviewer}\n`);
     }
     if (cmd.includes("PATCH")) {
@@ -134,6 +138,14 @@ describe("postToPr", () => {
     expect(results.every((r) => r.round === 8)).toBe(true);
   });
 
+  test("an unnumbered legacy comment without a numbered header counts as round 1", async () => {
+    const comment = legacyHistoric("claude", 1, "legacy-no-round");
+    comment.body = "<!-- dual-review:claude -->\n\nlegacy body without a round header";
+    const { run } = harness({ comments: [comment] });
+    const results = await postToPr(42, { ...ENV, round: 1 }, run, () => AT);
+    expect(results.every((result) => result.round === 2)).toBe(true);
+  });
+
   test("scopes the single history lookup to our own comments, without --slurp", async () => {
     const { run, calls } = harness();
     await postToPr(42, ENV, run);
@@ -189,18 +201,58 @@ describe("postToPr", () => {
     expect(codexBody).toContain("**Dual-review (codex) — round 3 · head abcdef012345 · updated 2026-07-24T12:00:00Z · verdict: must-fix**");
   });
 
-  test("a malformed historic comment is skipped with a warning and posting continues", async () => {
-    const stderr: string[] = [];
-    const original = process.stderr.write;
-    process.stderr.write = ((chunk: string) => { stderr.push(String(chunk)); return true; }) as typeof process.stderr.write;
-    try {
-      const { run, calls } = harness({ malformedHistory: ["not-base64"] });
-      await postToPr(42, { ...ENV }, run, () => AT);
-      expect(findAll(calls, "POST")).toHaveLength(2);
-      expect(stderr.join("")).toContain("skipped malformed historic comment");
-    } finally {
-      process.stderr.write = original;
+  test("unreadable owned history fails before writes and identifies the comment", async () => {
+    const malformed: HistoricComment[] = [
+      {
+        id: "bad-round",
+        url: "https://github.test/comments/bad-round",
+        body: "<!-- dual-review:claude -->\n<!-- dual-review:round=not-a-number -->\n\n**Dual-review (claude) — round 7**",
+      },
+      {
+        id: "unknown-marker",
+        url: "https://github.test/comments/unknown-marker",
+        body: "<!-- dual-review:other -->\n<!-- dual-review:round=3 -->\n\nbody",
+      },
+      {
+        id: "garbage-body",
+        url: "https://github.test/comments/garbage-body",
+        body: "garbage",
+      },
+    ];
+    for (const comment of malformed) {
+      const { run, calls } = harness({ comments: [comment] });
+      let message = "";
+      try {
+        await postToPr(42, { ...ENV }, run, () => AT);
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toContain(comment.id);
+      expect(message).toContain(comment.url);
+      expect(findAll(calls, "POST")).toHaveLength(0);
+      expect(findAll(calls, "PATCH")).toHaveLength(0);
     }
+  });
+
+  test("finding text that looks superseded does not suppress the fixed-position pointer", async () => {
+    const spoofed = historic("claude", 1, "spoofed");
+    spoofed.body += "\n\n> Superseded by round 999: reviewer-controlled";
+    const { run, calls } = harness({ comments: [spoofed] });
+    await postToPr(42, { ...ENV }, run, () => AT);
+    const patch = findAll(calls, "PATCH").find((call) => call.join(" ").includes("comments/spoofed"));
+    expect(patch).toBeDefined();
+    expect(bodyArg(patch!)).toContain("\n> Superseded by round 2: https://github.test/comments/new-claude\n");
+  });
+
+  test("a real pointer directly after the reviewer marker is never added twice", async () => {
+    const pointed = historic("claude", 1, "pointed");
+    pointed.body = pointed.body.replace(
+      "\n<!-- dual-review:round=1 -->",
+      "\n> Superseded by round 2: https://github.test/comments/new-claude\n<!-- dual-review:round=1 -->",
+    );
+    const { run, calls } = harness({ comments: [pointed] });
+    await postToPr(42, { ...ENV, round: 2 }, run, () => AT);
+    expect(findAll(calls, "PATCH").some((call) => call.join(" ").includes("comments/pointed"))).toBe(false);
   });
 
   test("a half-post reports the exact success and failure and only advances that reviewer's pointer", async () => {
@@ -217,10 +269,25 @@ describe("postToPr", () => {
       expect(findAll(calls, "PATCH").some((p) => p.join(" ").includes("comments/c1"))).toBe(true);
       expect(findAll(calls, "PATCH").some((p) => p.join(" ").includes("comments/x1"))).toBe(false);
       expect(stderr.join("")).toContain("claude posted https://github.test/comments/new-claude");
-      expect(stderr.join("")).toContain("codex failed: codex exploded");
+      expect(stderr.join("")).toContain("codex failed:");
+      expect(stderr.join("")).toContain("codex: nested failure");
     } finally {
       process.stderr.write = original;
     }
+  });
+
+  test("both reviewer POST failures throw instead of reporting a partial result", async () => {
+    const { run, calls } = harness({ failPost: "both" });
+    let message = "";
+    try {
+      await postToPr(42, { ...ENV }, run, () => AT);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("claude: nested failure");
+    expect(message).toContain("codex: nested failure");
+    expect(findAll(calls, "POST")).toHaveLength(2);
+    expect(findAll(calls, "PATCH")).toHaveLength(0);
   });
 
   test("the retry after a half-post uses the next round and points every unsuperseded older comment", async () => {

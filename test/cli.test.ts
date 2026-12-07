@@ -17,6 +17,7 @@ async function callCli(
   argv: string[],
   cwd: string,
   deps: CliDeps,
+  writeEvents?: string[],
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const out: string[] = [];
   const err: string[] = [];
@@ -25,6 +26,7 @@ async function callCli(
   const origCwd = process.cwd();
   process.chdir(cwd);
   process.stdout.write = ((chunk: string) => {
+    writeEvents?.push("stdout");
     out.push(String(chunk));
     return true;
   }) as typeof process.stdout.write;
@@ -718,6 +720,24 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       });
       expect(code).toBe(0); // verdict's exit code preserved despite the post failure
       expect(stderr).toContain("--post-to-pr failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("writes the verdict to stdout before waiting for --post-to-pr", async () => {
+    const dir = gitRepo();
+    const events: string[] = [];
+    try {
+      const { code } = await callCli(["HEAD~1", "--json", "--post-to-pr", "42"], dir, {
+        runReviewers: fakeReviewers([], []),
+        postToPr: async () => {
+          events.push("post");
+          return [];
+        },
+      }, events);
+      expect(code).toBe(0);
+      expect(events.slice(0, 2)).toEqual(["stdout", "post"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
