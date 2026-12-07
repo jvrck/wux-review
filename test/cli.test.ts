@@ -454,6 +454,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       { stdout: JSON.stringify("metadata"), detail: "invalid response from gh pr view" },
       { stdout: JSON.stringify({ isCrossRepository: false }), detail: "invalid response from gh pr view" },
       { stdout: JSON.stringify({ headRefName: "feature" }), detail: "invalid response from gh pr view" },
+      { stdout: JSON.stringify({ isCrossRepository: false, headRefName: "" }), detail: "invalid response from gh pr view" },
+      { stdout: JSON.stringify({ isCrossRepository: false, headRefName: "  " }), detail: "invalid response from gh pr view" },
     ];
     let diffCalls = 0;
     let reviewerCalls = 0;
@@ -478,6 +480,50 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         expect(result.code).toBe(1);
         expect(result.stdout).toBe("");
         expect(result.stderr).toBe(`wux-review: PR #42: could not read PR head metadata: ${detail}\n`);
+        expect(result.stderr).not.toContain("no expected head supplied");
+      }
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed local branch lookup exits 1 before diff or reviewer launch", async () => {
+    const dir = gitRepo();
+    const cases = [
+      { stderr: "fatal: branch lookup failed\n", detail: "fatal: branch lookup failed" },
+      { stderr: "", detail: "git rev-parse --abbrev-ref HEAD exited with status 128" },
+    ];
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const { stderr, detail } of cases) {
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            const key = cmd.join(" ");
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            }
+            if (key === "git rev-parse --abbrev-ref HEAD") {
+              return { code: 128, stdout: "", stderr };
+            }
+            throw new Error(`unexpected command: ${key}`);
+          },
+          getDiff: async () => {
+            diffCalls += 1;
+            return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe(`wux-review: PR #42: could not read local branch: ${detail}\n`);
         expect(result.stderr).not.toContain("no expected head supplied");
       }
       expect(diffCalls).toBe(0);
