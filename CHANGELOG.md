@@ -18,7 +18,9 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   comments as an audit trail with reviewer-specific superseded pointers. The
   posted round advances from PR history when necessary and is consistent across
   comment headers, hidden keys, and stderr. Interrupted two-leg posts remain
-  recoverable; concurrent posters are not locked and can race on a round number.
+  recoverable; unreadable owned history or a total two-leg POST failure now fails
+  the post loudly without changing the verdict or exit code. Concurrent posters
+  are not locked and can race on a round number.
 
 ### Fixed
 

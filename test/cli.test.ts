@@ -364,6 +364,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const historic = (["claude", "codex"] as const).map((reviewer) =>
       Buffer.from(JSON.stringify([
         `${reviewer}-3`,
+        `https://github.com/o/r/pull/42#${reviewer}-3`,
         `<!-- dual-review:${reviewer} -->\n<!-- dual-review:round=3 -->\n\nold`,
       ])).toString("base64"));
     const postRun: Run = async (cmd) => {

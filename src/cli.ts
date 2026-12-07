@@ -242,9 +242,10 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       process.removeListener("SIGTERM", interruptParent);
     }
   }
-  // Optional, additive: post before rendering so the in-memory envelope carries
-  // the PR-derived round for the completion signal. renderJson keeps it out of
-  // the stable machine envelope. A post failure never changes the verdict.
+  // Emit the verdict before the optional network side effect. Posting is additive:
+  // a slow or failed GitHub call must not delay or suppress the completed review.
+  process.stdout.write(`${opts.json ? renderJson(envelope) : renderHuman(envelope)}\n`);
+
   if (opts.postToPr !== undefined) {
     const postToPr = deps.postToPr ?? defaultPostToPr;
     try {
@@ -252,9 +253,8 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       // void-returning injected stub) can never turn a successful post into a CLI
       // crash on `.length` — the signal is simply skipped.
       const posted = (await postToPr(opts.postToPr, envelope)) ?? [];
-      // Positive posted-verdict signal (#100): the per-leg comments are upserted in
-      // place, so the PR's comment count never changes to signal a fresh verdict.
-      // This line names the round and both comment URLs so a driving session gets a
+      // Positive posted-verdict signal (#100): this line names the round and the
+      // newly posted comment URLs so a driving session gets a
       // definitive "verdict posted (round N)" without polling the PR. It goes to
       // stderr, not stdout, so it never corrupts the machine-readable --json verdict.
       if (posted.length > 0) {
@@ -268,7 +268,6 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       process.stderr.write(`wux-review: --post-to-pr failed (verdict unaffected): ${message}\n`);
     }
   }
-  process.stdout.write(`${opts.json ? renderJson(envelope) : renderHuman(envelope)}\n`);
   return exitCodeFor(envelope);
 }
 

@@ -152,6 +152,11 @@ changes the review exit code. The reviewed target and destination PR can differ,
 so controlled proof runs can post to a dedicated PR while reviewing the same
 PR diff.
 
+If this viewer's existing wux-review history is unreadable, posting fails before
+creating a new comment because the next round cannot be claimed honestly. A
+total two-leg POST failure is also reported as a failed post. In both cases the
+already-emitted verdict and its exit code are unaffected.
+
 Each new comment opens with a visible header line:
 
 ```
