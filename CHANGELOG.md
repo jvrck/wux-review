@@ -17,9 +17,8 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   comment and a new Codex comment for every review round, preserving earlier
   comments as an audit trail with reviewer-specific superseded pointers. The
   posted round advances from PR history when necessary and is consistent across
-  comment headers, hidden keys, stderr, CLI JSON, and MCP JSON. Interrupted
-  two-leg posts remain recoverable; concurrent posters are not locked and can
-  race on a round number.
+  comment headers, hidden keys, and stderr. Interrupted two-leg posts remain
+  recoverable; concurrent posters are not locked and can race on a round number.
 
 ### Fixed
 

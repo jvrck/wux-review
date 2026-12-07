@@ -159,9 +159,10 @@ Each new comment opens with a visible header line:
 ```
 
 The posted round is the greater of the session round and one more than the
-highest round already found in the PR's own comments. The same value appears in
-the header, hidden round key, stderr signal, and JSON `round`; PR history can
-raise a session round but never lower it. The `head` is the reviewed PR commit
+highest round already found in the PR's own comments, so PR history can raise a
+session round but never lower it. The round appears in the PR comment header,
+hidden key, and `verdict posted (round N)` stderr line; it does not appear in
+`--json`, whose envelope is unchanged. The `head` is the reviewed PR commit
 (shortened in the header and full in `--json`), and the header `verdict` is that
 leg's own `clean`/`must-fix`.
 

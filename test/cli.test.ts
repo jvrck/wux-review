@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CliDeps, parseReviewArgs, runCli } from "../src/cli";
 import { DEFAULT_LENSES } from "../src/review/lenses";
+import { postToPr as postVerdictToPr } from "../src/review/post";
 import { EndSessionFailure } from "../src/review/session";
+import type { Run } from "../src/runtime/exec";
 import type { Finding, ReviewerName, ReviewResult } from "../src/review/types";
 
 const ENTRY = new URL("../src/index.ts", import.meta.url).pathname;
@@ -356,28 +358,46 @@ describe("review pipeline (in-process, injected reviewers)", () => {
 
   test("--post-to-pr reports the derived round on stderr but keeps it out of JSON", async () => {
     const dir = gitRepo();
-    let posted: { pr: number; verdict: string } | undefined;
+    const postedBodies: string[] = [];
+    const historic = (["claude", "codex"] as const).map((reviewer) =>
+      Buffer.from(JSON.stringify([
+        `${reviewer}-3`,
+        `<!-- dual-review:${reviewer} -->\n<!-- dual-review:round=3 -->\n\nold`,
+      ])).toString("base64"));
+    const postRun: Run = async (cmd) => {
+      const joined = cmd.join(" ");
+      if (joined.includes("gh repo view")) return { code: 0, stdout: "o/r\n", stderr: "" };
+      if (joined.includes("gh api user")) return { code: 0, stdout: "viewer\n", stderr: "" };
+      if (cmd.includes("--paginate")) {
+        return { code: 0, stdout: joined.includes("wux-review -->") ? "" : `${historic.join("\n")}\n`, stderr: "" };
+      }
+      if (cmd.includes("POST")) {
+        const body = cmd.find((arg) => arg.startsWith("body="))!;
+        postedBodies.push(body);
+        const reviewer = body.includes("dual-review:claude") ? "claude" : "codex";
+        return { code: 0, stdout: `https://github.com/o/r/pull/42#${reviewer}-4\n`, stderr: "" };
+      }
+      if (cmd.includes("PATCH")) return { code: 0, stdout: "https://github.com/o/r/pull/42#old\n", stderr: "" };
+      throw new Error(`unexpected post command: ${joined}`);
+    };
     try {
       const { code, stdout, stderr } = await callCli(["HEAD~1", "--json", "--post-to-pr", "42"], dir, {
         runReviewers: fakeReviewers([], [finding({ file: "a.txt" })]), // a must-fix -> block
-        postToPr: async (pr, env) => {
-          posted = { pr, verdict: env.verdict };
-          env.round = 4; // emulate PR history advancing beyond the session round
-          return [
-            { reviewer: "claude", url: "https://github.com/o/r/pull/42#c1", round: 4 },
-            { reviewer: "codex", url: "https://github.com/o/r/pull/42#c2", round: 4 },
-          ];
-        },
+        postToPr: (pr, env) => postVerdictToPr(pr, env, postRun, () => "2026-12-07T00:00:00Z"),
       });
       expect(code).toBe(2); // verdict unchanged by posting
       expect(JSON.parse(stdout).verdict).toBe("block");
       expect(JSON.parse(stdout).round).toBeUndefined();
-      expect(posted).toEqual({ pr: 42, verdict: "block" });
+      expect(postedBodies).toHaveLength(2);
+      for (const body of postedBodies) {
+        expect(body).toContain("<!-- dual-review:round=4 -->");
+        expect(body).toContain("— round 4 ");
+      }
       // The posted-verdict signal (round + both comment URLs) lands on stderr so it
       // never corrupts the --json verdict on stdout (#100).
       expect(stderr).toContain("verdict posted (round 4)");
-      expect(stderr).toContain("claude https://github.com/o/r/pull/42#c1");
-      expect(stderr).toContain("codex https://github.com/o/r/pull/42#c2");
+      expect(stderr).toContain("claude https://github.com/o/r/pull/42#claude-4");
+      expect(stderr).toContain("codex https://github.com/o/r/pull/42#codex-4");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

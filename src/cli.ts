@@ -242,8 +242,9 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       process.removeListener("SIGTERM", interruptParent);
     }
   }
-  // Optional, additive: post before rendering so a PR-derived round is reflected
-  // in --json. A post failure remains a warning and never changes the verdict.
+  // Optional, additive: post before rendering so the in-memory envelope carries
+  // the PR-derived round for the completion signal. renderJson keeps it out of
+  // the stable machine envelope. A post failure never changes the verdict.
   if (opts.postToPr !== undefined) {
     const postToPr = deps.postToPr ?? defaultPostToPr;
     try {

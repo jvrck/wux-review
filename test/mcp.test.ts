@@ -199,7 +199,7 @@ describe("review_diff MCP server", () => {
           const env = JSON.parse(text);
           expect(env.verdict).toBe("block"); // consolidated max still blocks
           expect(env.must_fix).toHaveLength(1);
-          expect(Object.keys(env)).toEqual(["verdict", "must_fix", "nice_fix", "nits", "reviewers", "session", "round"]);
+          expect(Object.keys(env)).toEqual(["verdict", "must_fix", "nice_fix", "nits", "reviewers", "session"]);
         },
       );
     } finally {
@@ -229,7 +229,7 @@ describe("review_diff MCP server", () => {
         },
         async (client) => {
           const result = await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
-          expect(JSON.parse(textOf(result)).round).toBe(6);
+          expect(JSON.parse(textOf(result)).round).toBeUndefined();
         },
       );
       expect(posted).toEqual({ pr: 7, verdict: "approve" });
