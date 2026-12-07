@@ -41,6 +41,7 @@ bounded verdict."
 | Fake-agent CI smoke | `scripts/smoke-fake-agent-wux.sh` | Green in CI with fake `claude`/`codex` (no model auth): approve, block (exit 2 + non-empty must_fix), both legs invoked + consolidated, temp-file cleanup. |
 | Real pull-request verdict | Recorded evaluation run | A bounded `block` in 171 s, exit 2, non-empty findings, and no human nudging. |
 | Real pull-request comparison | Three recorded evaluation runs | All returned actual verdicts in roughly three minutes; no timeouts; no manual-only must-fix misses. |
+| Unattended re-review loop | Seeded evaluation | A blocked change drove block → apply fix → re-review → approve without stale findings. |
 | Per-round PR history | `test/review/post.test.ts`, CLI and MCP tests | Each round creates a new comment per reviewer, advances from PR history, preserves older bodies with superseded pointers, and recovers from a half-post. |
 
 ### Real-PR comparison detail

@@ -304,7 +304,12 @@ describe("postToPr", () => {
         failPost: "codex",
       });
       const results = await postToPr(42, { ...ENV, round: 1 }, run, () => AT);
-      expect(results).toEqual([{ reviewer: "claude", url: "https://github.test/comments/new-claude", round: 2 }]);
+      expect(results).toEqual([{
+        reviewer: "claude",
+        url: "https://github.test/comments/new-claude",
+        round: 2,
+        failures: [{ reviewer: "codex", error: expect.stringContaining("codex: nested failure") }],
+      }]);
       expect(findAll(calls, "PATCH").some((p) => p.join(" ").includes("comments/c1"))).toBe(true);
       expect(findAll(calls, "PATCH").some((p) => p.join(" ").includes("comments/x1"))).toBe(false);
       expect(stderr.join("")).toContain("claude posted https://github.test/comments/new-claude");

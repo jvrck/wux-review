@@ -21,6 +21,7 @@ export interface PostResult {
   reviewer: ReviewerName;
   url: string;
   round: number;
+  failures?: Array<{ reviewer: ReviewerName; error: string }>;
 }
 
 interface HistoricComment {
@@ -55,13 +56,19 @@ export async function postToPr(
   // GitHub usernames are `[A-Za-z0-9-]`, so embedding the viewer login is safe.
   const viewer = (await capture(run, ["gh", "api", "user", "--jq", ".login"])).trim();
 
-  // Remove any legacy consolidated comment first, so an upgrade ends with exactly
-  // one Claude and one Codex comment — no orphaned old comment alongside them.
-  await removeLegacyComments(run, repo, viewer, pr);
-
   const history = await listHistoricComments(run, repo, viewer, pr);
   const previousRound = history.reduce((max, comment) => Math.max(max, comment.round), 0);
+  if (previousRound === Number.MAX_SAFE_INTEGER) {
+    throw new WuxReviewError("--post-to-pr: next round exceeds the maximum safe integer");
+  }
   const round = Math.max(envelope.round ?? 1, previousRound + 1);
+  if (!Number.isSafeInteger(round) || round < 1) {
+    throw new WuxReviewError(`--post-to-pr: round must be a positive safe integer (received ${round})`);
+  }
+
+  // Sweep pre-#62 consolidated comments only after all round history is valid,
+  // so an unreadable-history failure leaves the PR completely unchanged.
+  await removeLegacyComments(run, repo, viewer, pr);
   const updatedAt = now();
   const results: PostResult[] = [];
   const failures = new Map<ReviewerName, string>();
@@ -76,6 +83,9 @@ export async function postToPr(
           "-f", `body=${body}`, "--jq", ".html_url",
         ])
       ).trim();
+      if (url === "") {
+        throw new WuxReviewError(`${reviewer} POST returned an empty .html_url`);
+      }
       results.push({ reviewer, url, round });
       await pointOlderComments(run, repo, reviewer, round, url, history);
     } catch (err) {
@@ -83,6 +93,7 @@ export async function postToPr(
     }
   }
   if (results.length > 0) {
+    // Keep the caller's in-memory presentation aid aligned with the posted round.
     envelope.round = round;
   }
   const status = REVIEWERS.map((reviewer) => {
@@ -93,6 +104,7 @@ export async function postToPr(
     throw new WuxReviewError(`all reviewer comments failed: ${status}`);
   }
   if (failures.size > 0) {
+    results[0]!.failures = [...failures].map(([reviewer, error]) => ({ reviewer, error }));
     process.stderr.write(`wux-review: --post-to-pr partial result: ${status}\n`);
   }
   return results;
@@ -147,7 +159,8 @@ async function listHistoricComments(
         throw historicCommentError(id, url, "body is not readable text");
       }
       const body = parsed[2];
-      const firstLine = body.split("\n", 1)[0];
+      const lines = body.split(/\r?\n/);
+      const firstLine = lines[0] ?? "";
       const reviewer = REVIEWERS.find((candidate) => firstLine === markerFor(candidate));
       if (reviewer === undefined) {
         throw historicCommentError(id, url, `unknown reviewer marker: ${firstLine || "(empty)"}`);
@@ -155,15 +168,15 @@ async function listHistoricComments(
       // Numbered marker wins. Pre-numbering comments fall back to their visible
       // header, or round 1 if even that old header had no number. Taking the max
       // later means a legacy Claude+Codex pair counts as one round, not two.
-      const roundKeys = body.split(/\r?\n/).filter((line) => line.startsWith(ROUND_MARKER_PREFIX));
-      if (roundKeys.length > 1) {
-        throw historicCommentError(id, url, "multiple round keys");
+      const pointerOffset = SUPERSEDED.test(lines[1] ?? "") ? 1 : 0;
+      const roundKey = lines[1 + pointerOffset];
+      const markerRound = roundKey?.match(/^<!-- dual-review:round=(\d+) -->$/)?.[1];
+      if (roundKey?.startsWith(ROUND_MARKER_PREFIX) === true && markerRound === undefined) {
+        throw historicCommentError(id, url, `invalid round key: ${roundKey}`);
       }
-      const markerRound = roundKeys[0]?.match(/^<!-- dual-review:round=(\d+) -->$/)?.[1];
-      if (roundKeys.length === 1 && markerRound === undefined) {
-        throw historicCommentError(id, url, `invalid round key: ${roundKeys[0]}`);
-      }
-      const headerRound = body.match(/\*\*Dual-review \((?:claude|codex)\) — round (\d+)\b/)?.[1];
+      const headerRound = lines
+        .map((line) => line.match(/^\*\*Dual-review \((?:claude|codex)\) — round (\d+)\b/)?.[1])
+        .find((value) => value !== undefined);
       const round = Number(markerRound ?? headerRound ?? "1");
       if (!Number.isSafeInteger(round) || round < 1) {
         throw historicCommentError(id, url, `round is out of range: ${markerRound ?? headerRound}`);
@@ -186,12 +199,15 @@ async function pointOlderComments(
   history: HistoricComment[],
 ): Promise<void> {
   for (const comment of history) {
-    const pointerLine = comment.body.split(/\r?\n/)[1] ?? "";
+    const lines = comment.body.split(/\r?\n/);
+    const pointerLine = lines[1] ?? "";
     if (comment.reviewer !== reviewer || comment.round >= round || SUPERSEDED.test(pointerLine)) continue;
-    const newline = comment.body.indexOf("\n");
+    const lineBreak = comment.body.match(/\r?\n/);
+    const newline = lineBreak?.index ?? -1;
+    const eol = lineBreak?.[0] ?? "\n";
     const body = newline < 0
       ? `${comment.body}\n> Superseded by round ${round}: ${url}`
-      : `${comment.body.slice(0, newline)}\n> Superseded by round ${round}: ${url}${comment.body.slice(newline)}`;
+      : `${comment.body.slice(0, newline)}${eol}> Superseded by round ${round}: ${url}${eol}${comment.body.slice(newline + eol.length)}`;
     try {
       await capture(run, [
         "gh", "api", "-X", "PATCH", `repos/${repo}/issues/comments/${comment.id}`,
