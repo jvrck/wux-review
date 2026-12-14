@@ -407,13 +407,17 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
   if (!prHead.isCrossRepository) {
-    const branch = await run(["git", "rev-parse", "--abbrev-ref", "HEAD"]);
+    const branch = await run(["git", "rev-parse", "--symbolic-full-name", "HEAD"]);
     if (branch.code !== 0) {
-      const detail = branch.stderr.trim() || `git rev-parse --abbrev-ref HEAD exited with status ${branch.code}`;
+      const detail = branch.stderr.trim() || `git rev-parse --symbolic-full-name HEAD exited with status ${branch.code}`;
       throw new WuxReviewError(`PR #${pr}: could not read local branch: ${detail}`);
     }
-    // A same-repository PR is unpinned only after a successful branch read proves it is another branch.
-    if (branch.stdout.trim() === prHead.headRefName) {
+    const localBranch = branch.stdout.trim();
+    if (localBranch === "") {
+      throw new WuxReviewError(`PR #${pr}: could not read local branch: empty output`);
+    }
+    // A same-repository PR is unpinned only after a successful, non-empty branch read proves it is another branch or detached.
+    if (localBranch === `refs/heads/${prHead.headRefName}`) {
       const head = await run(["git", "rev-parse", "HEAD"]);
       if (head.code !== 0) {
         const detail = head.stderr.trim() || `git rev-parse HEAD exited with status ${head.code}`;

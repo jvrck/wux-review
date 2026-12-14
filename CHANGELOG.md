@@ -45,8 +45,9 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   local-branch expectation, and local HEAD is never inferred for a pull request
   from a fork. A failed or malformed PR metadata lookup or local branch lookup
   now fails before diff acquisition or reviewer launch, and an inferred local
-  HEAD must be a full commit SHA. The reviewed SHA is recorded in JSON, PR
-  comments, and the posted-verdict output.
+  HEAD must be a full commit SHA. Head identity is also verified through
+  symbolic branch resolution and oversized local-diff fallback. The reviewed
+  SHA is recorded in JSON, PR comments, and the posted-verdict output.
 
 ### Security
 
