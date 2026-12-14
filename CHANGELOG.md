@@ -11,6 +11,19 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+### Fixed
+
+- **Checkout validation.** Review commands, including `wux-review mcp`, now
+  fail before either reviewer starts when run outside a git checkout, instead
+  of guessing a target from the current directory. `skills show` remains
+  available outside a checkout.
+- **Path-preserving checkout discovery.** Repository paths ending in a carriage
+  return are no longer truncated while validating the checkout.
+- **Locale-stable checkout discovery.** Checkout validation now runs Git with
+  `LC_ALL=C` and without `LANGUAGE`, keeping non-checkout errors deterministic.
+- **Git work-tree diagnostics.** Bare repositories and invocations from inside
+  `.git/` continue to pass through Git's own work-tree error.
+
 ## 2026.11.17
 
 ### Fixed
