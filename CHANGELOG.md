@@ -23,6 +23,19 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   stripped some overrides during discovery and allowed the command to continue.
   `GIT_INDEX_FILE` is allowed, including the index a pre-commit hook sets.
 
+- **Pinned pull-request reviews.** A plain `--pr <n>` run from a checkout on a
+  same-repository PR's head branch now pins to local `HEAD` and waits for that
+  commit to reach GitHub, failing after the bounded wait if it never lands.
+  `--expect-head` overrides that default. Expected SHAs are normalized before
+  comparison, a mid-fetch head change can no longer replace an explicit or
+  local-branch expectation, and local HEAD is never inferred for a pull request
+  from a fork. A failed or malformed PR metadata lookup or local branch lookup
+  now fails before diff acquisition or reviewer launch, as does a `HEAD`
+  attached to anything other than a branch (such as a tag), and an inferred
+  local HEAD must be a full commit SHA. Head identity is also verified through
+  symbolic branch resolution and oversized local-diff fallback. The reviewed
+  SHA is recorded in JSON, PR comments, and the posted-verdict output.
+
 ## 2026.12.14
 
 ### Fixed
@@ -37,17 +50,6 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   `LC_ALL=C` and without `LANGUAGE`, keeping non-checkout errors deterministic.
 - **Git work-tree diagnostics.** Bare repositories and invocations from inside
   `.git/` continue to pass through Git's own work-tree error.
-- **Pinned pull-request reviews.** A plain `--pr <n>` run from a checkout on a
-  same-repository PR's head branch now pins to local `HEAD` and waits for that
-  commit to reach GitHub, failing after the bounded wait if it never lands.
-  `--expect-head` overrides that default. Expected SHAs are normalized before
-  comparison, a mid-fetch head change can no longer replace an explicit or
-  local-branch expectation, and local HEAD is never inferred for a pull request
-  from a fork. A failed or malformed PR metadata lookup or local branch lookup
-  now fails before diff acquisition or reviewer launch, and an inferred local
-  HEAD must be a full commit SHA. Head identity is also verified through
-  symbolic branch resolution and oversized local-diff fallback. The reviewed
-  SHA is recorded in JSON, PR comments, and the posted-verdict output.
 
 ### Security
 
