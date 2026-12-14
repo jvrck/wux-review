@@ -51,15 +51,21 @@ export async function getDiff(
       const before = pinnedHead ?? await readPrHead(target.pr, run);
       const first = await fetchPrDiff(target.pr, pinnedHead, run);
       const after = await readPrHead(target.pr, run);
-      if (after === before) return { ...first, head: before };
+      if (first.head !== undefined && first.head !== before) {
+        throw headMoved(target.pr, before, first.head);
+      }
+      if (after === before) return { ...first, head: first.head ?? before };
       if (pinnedHead !== undefined) {
         throw headMoved(target.pr, pinnedHead, after);
       }
 
       const second = await fetchPrDiff(target.pr, undefined, run);
       const finalHead = await readPrHead(target.pr, run);
+      if (second.head !== undefined && second.head !== after) {
+        throw headMoved(target.pr, after, second.head);
+      }
       if (finalHead !== after) throw headMoved(target.pr, after, finalHead);
-      return { ...second, head: after };
+      return { ...second, head: second.head ?? after };
     }
     case "range": {
       // A three-dot `base...HEAD` range (target.ts) is the full cumulative diff of
@@ -206,7 +212,7 @@ async function localPrDiff(pr: number, expectedHead: string | undefined, run: Ru
   process.stderr.write(
     `wux-review: PR #${pr} exceeds GitHub's diff size limit; reviewing ${range} from local git\n`,
   );
-  return expectedHead === undefined ? reviewDiff : { ...reviewDiff, head: expectedHead };
+  return { ...reviewDiff, head: refs.headRefOid };
 }
 
 async function getPrRefs(pr: number, run: Run): Promise<PrRefs> {
