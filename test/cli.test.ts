@@ -972,7 +972,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const dir = gitRepo();
     const cases = [
       { stderr: "fatal: branch lookup failed\n", detail: "fatal: branch lookup failed" },
-      { stderr: "", detail: "git rev-parse --abbrev-ref HEAD exited with status 128" },
+      { stderr: "", detail: "git rev-parse --symbolic-full-name HEAD exited with status 128" },
     ];
     let diffCalls = 0;
     let reviewerCalls = 0;
@@ -986,7 +986,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }
-            if (key === "git rev-parse --abbrev-ref HEAD") {
+            if (key === "git rev-parse --symbolic-full-name HEAD") {
               return { code: 128, stdout: "", stderr };
             }
             throw new Error(`unexpected command: ${key}`);
@@ -1012,6 +1012,84 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
+  test("an empty successful local branch lookup exits 1 before diff or reviewer launch", async () => {
+    const dir = gitRepo();
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const stdout of ["", " \t\n"]) {
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            const key = cmd.join(" ");
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            }
+            if (
+              key === "git rev-parse --abbrev-ref HEAD"
+              || key === "git rev-parse --symbolic-full-name HEAD"
+            ) {
+              return { code: 0, stdout, stderr: "" };
+            }
+            throw new Error(`unexpected command: ${key}`);
+          },
+          getDiff: async () => {
+            diffCalls += 1;
+            return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe("wux-review: PR #42: could not read local branch: empty output\n");
+        expect(result.stderr).not.toContain("no expected head supplied");
+      }
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a branch stays pinned when a same-named tag makes the abbreviated ref ambiguous", async () => {
+    const dir = gitRepo();
+    const head = "a".repeat(40);
+    let capturedTarget: unknown;
+    try {
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: async (cmd) => {
+          const key = cmd.join(" ");
+          if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+            return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "release" }), stderr: "" };
+          }
+          if (key === "git rev-parse --abbrev-ref HEAD") {
+            return { code: 0, stdout: "heads/release\n", stderr: "" };
+          }
+          if (key === "git rev-parse --symbolic-full-name HEAD") {
+            return { code: 0, stdout: "refs/heads/release\n", stderr: "" };
+          }
+          if (key === "git rev-parse HEAD") return { code: 0, stdout: `${head}\n`, stderr: "" };
+          throw new Error(`unexpected command: ${key}`);
+        },
+        getDiff: async (target) => {
+          capturedTarget = target;
+          return { diff: "diff\n", files: ["x.ts"], head };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).not.toContain("no expected head supplied");
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, headWaitMs: undefined });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a matching-branch local HEAD lookup failure exits 1 before review", async () => {
     const dir = gitRepo();
     let diffCalls = 0;
@@ -1025,8 +1103,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
             return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
           }
-          if (key === "git rev-parse --abbrev-ref HEAD") {
-            return { code: 0, stdout: "feature\n", stderr: "" };
+          if (key === "git rev-parse --symbolic-full-name HEAD") {
+            return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
           }
           if (key === "git rev-parse HEAD") {
             return { code: 128, stdout: "", stderr: "fatal: could not resolve HEAD\n" };
@@ -1073,8 +1151,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }
-            if (key === "git rev-parse --abbrev-ref HEAD") {
-              return { code: 0, stdout: "feature\n", stderr: "" };
+            if (key === "git rev-parse --symbolic-full-name HEAD") {
+              return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
             }
             if (key === "git rev-parse HEAD") {
               return { code: 0, stdout: output, stderr: "" };
@@ -1119,8 +1197,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }
-            if (key === "git rev-parse --abbrev-ref HEAD") {
-              return { code: 0, stdout: "feature\n", stderr: "" };
+            if (key === "git rev-parse --symbolic-full-name HEAD") {
+              return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
             }
             if (key === "git rev-parse HEAD") {
               return { code: 0, stdout: `${head}\n`, stderr: "" };

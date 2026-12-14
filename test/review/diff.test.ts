@@ -384,6 +384,29 @@ describe("getDiff", () => {
     }
   });
 
+  test("an unpinned large-PR fallback rejects a diff from a different head than both probes", async () => {
+    const base = largePrFallbackRun(DIRECT_TOO_LARGE_RESPONSE);
+    const run: Run = async (cmd, stdin) => {
+      if (cmd.join(" ") === "gh pr view 42 --json headRefOid") {
+        return ok(JSON.stringify({ headRefOid: EXPECTED_HEAD }));
+      }
+      return base(cmd, stdin);
+    };
+
+    await expect(getDiff({ kind: "pr", pr: 42 }, run)).rejects.toThrow(
+      `PR #42 head moved from ${EXPECTED_HEAD} to ${PR_REFS.headRefOid} during the review fetch; re-run the review`,
+    );
+  });
+
+  test("an unpinned large-PR fallback records the head it actually diffed when both probes match", async () => {
+    const result = await getDiff(
+      { kind: "pr", pr: 42 },
+      largePrFallbackRun(DIRECT_TOO_LARGE_RESPONSE),
+    );
+
+    expect(result).toEqual({ diff: SAMPLE_DIFF, files: ["x.ts"], head: PR_REFS.headRefOid });
+  });
+
   test("large PR fallback parses raw -z entries positionally", async () => {
     const raw = [
       `:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} R100`,
