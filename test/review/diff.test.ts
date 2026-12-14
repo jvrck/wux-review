@@ -398,6 +398,34 @@ describe("getDiff", () => {
     );
   });
 
+  test("an unpinned refetch rejects an oversized-fallback diff from a head other than the second probe", async () => {
+    // Probes: A before the first fetch, B after it (so one refetch), B again at
+    // the end. The refetch hits the size limit and its fallback metadata names a
+    // third head C, so the refetched diff is not B's diff.
+    const heads = [EXPECTED_HEAD, MOVED_HEAD, MOVED_HEAD];
+    let diffReads = 0;
+    const fallback = largePrFallbackRun(DIRECT_TOO_LARGE_RESPONSE);
+    const run: Run = async (cmd, stdin) => {
+      const key = cmd.join(" ");
+      if (key === "gh pr view 42 --json headRefOid") {
+        return ok(JSON.stringify({ headRefOid: heads.shift() ?? MOVED_HEAD }));
+      }
+      if (key === "gh pr diff 42") {
+        diffReads += 1;
+        if (diffReads === 1) return ok("first diff\n");
+      }
+      if (key === "gh pr diff 42 --name-only") return ok("first.ts\n");
+      return fallback(cmd, stdin);
+    };
+
+    const { error } = await captureStderrError(() => getDiff({ kind: "pr", pr: 42 }, run));
+    expect((error as Error).message).toBe(
+      `PR #42 head moved from ${MOVED_HEAD} to ${PR_REFS.headRefOid} during the review fetch; re-run the review`,
+    );
+    expect(diffReads).toBe(2);
+    expect(heads).toEqual([]);
+  });
+
   test("an unpinned large-PR fallback records the head it actually diffed when both probes match", async () => {
     const result = await getDiff(
       { kind: "pr", pr: 42 },
