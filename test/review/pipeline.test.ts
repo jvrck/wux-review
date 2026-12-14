@@ -105,7 +105,9 @@ describe("runReview", () => {
       if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
       }
-      if (key === "git rev-parse --abbrev-ref HEAD") return { code: 0, stdout: "feature\n", stderr: "" };
+      if (key === "git rev-parse --symbolic-full-name HEAD") {
+        return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
+      }
       if (key === "git rev-parse HEAD") return { code: 0, stdout: `${localHead}\n`, stderr: "" };
       throw new Error(`unexpected command: ${key}`);
     };
@@ -142,7 +144,9 @@ describe("runReview", () => {
       if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
       }
-      if (key === "git rev-parse --abbrev-ref HEAD") return { code: 0, stdout: "feature\n", stderr: "" };
+      if (key === "git rev-parse --symbolic-full-name HEAD") {
+        return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
+      }
       if (key === "git rev-parse HEAD") return { code: 0, stdout: `${"a".repeat(41)}\n`, stderr: "" };
       throw new Error(`unexpected command: ${key}`);
     };
@@ -191,9 +195,9 @@ describe("runReview", () => {
           stderr: "",
         };
       }
-      if (key === "git rev-parse --abbrev-ref HEAD") {
+      if (key === "git rev-parse --symbolic-full-name HEAD") {
         localLookups++;
-        return { code: 0, stdout: "feature\n", stderr: "" };
+        return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
       }
       if (key === "git rev-parse HEAD") {
         localLookups++;
@@ -240,7 +244,9 @@ describe("runReview", () => {
       if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
       }
-      if (key === "git rev-parse --abbrev-ref HEAD") return { code: 0, stdout: "other\n", stderr: "" };
+      if (key === "git rev-parse --symbolic-full-name HEAD") {
+        return { code: 0, stdout: "refs/heads/other\n", stderr: "" };
+      }
       if (key === "git rev-parse HEAD") return { code: 0, stdout: `${"a".repeat(40)}\n`, stderr: "" };
       throw new Error(`unexpected command: ${key}`);
     };
