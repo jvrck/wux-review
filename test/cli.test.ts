@@ -1074,7 +1074,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           if (key === "git rev-parse --symbolic-full-name HEAD") {
             return { code: 0, stdout: "refs/heads/release\n", stderr: "" };
           }
-          if (key === "git rev-parse HEAD") return { code: 0, stdout: `${head}\n`, stderr: "" };
+          if (key === "git rev-parse --verify refs/heads/release") return { code: 0, stdout: `${head}\n`, stderr: "" };
           throw new Error(`unexpected command: ${key}`);
         },
         getDiff: async (target) => {
@@ -1107,7 +1107,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           if (key === "git rev-parse --symbolic-full-name HEAD") {
             return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
           }
-          if (key === "git rev-parse HEAD") {
+          if (key === "git rev-parse --verify refs/heads/feature") {
             return { code: 128, stdout: "", stderr: "fatal: could not resolve HEAD\n" };
           }
           throw new Error(`unexpected command: ${key}`);
@@ -1155,7 +1155,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
             if (key === "git rev-parse --symbolic-full-name HEAD") {
               return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
             }
-            if (key === "git rev-parse HEAD") {
+            if (key === "git rev-parse --verify refs/heads/feature") {
               return { code: 0, stdout: output, stderr: "" };
             }
             throw new Error(`unexpected command: ${key}`);
@@ -1201,7 +1201,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
             if (key === "git rev-parse --symbolic-full-name HEAD") {
               return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
             }
-            if (key === "git rev-parse HEAD") {
+            if (key === "git rev-parse --verify refs/heads/feature") {
               return { code: 0, stdout: `${head}\n`, stderr: "" };
             }
             throw new Error(`unexpected command: ${key}`);

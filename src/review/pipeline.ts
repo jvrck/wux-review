@@ -412,15 +412,17 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
       const detail = branch.stderr.trim() || `git rev-parse --symbolic-full-name HEAD exited with status ${branch.code}`;
       throw new WuxReviewError(`PR #${pr}: could not read local branch: ${detail}`);
     }
-    const localBranch = branch.stdout.trim();
+    // Strip only git's trailing newline: branch names may contain other whitespace (e.g. U+00A0).
+    const localBranch = branch.stdout.endsWith("\n") ? branch.stdout.slice(0, -1) : branch.stdout;
     if (localBranch === "") {
       throw new WuxReviewError(`PR #${pr}: could not read local branch: empty output`);
     }
-    // A same-repository PR is unpinned only after a successful, non-empty branch read proves it is another branch or detached.
-    if (localBranch === `refs/heads/${prHead.headRefName}`) {
-      const head = await run(["git", "rev-parse", "HEAD"]);
+    const prBranchRef = `refs/heads/${prHead.headRefName}`;
+    if (localBranch === prBranchRef) {
+      // Read the PR branch ref itself, not HEAD, so a checkout switch between lookups cannot pin another branch's commit.
+      const head = await run(["git", "rev-parse", "--verify", prBranchRef]);
       if (head.code !== 0) {
-        const detail = head.stderr.trim() || `git rev-parse HEAD exited with status ${head.code}`;
+        const detail = head.stderr.trim() || `git rev-parse --verify ${prBranchRef} exited with status ${head.code}`;
         throw new WuxReviewError(`PR #${pr}: could not read local HEAD: ${detail}`);
       }
       const localHead = head.stdout.trim();
@@ -428,6 +430,11 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
         throw new WuxReviewError(`PR #${pr}: local HEAD is not a full commit SHA: ${localHead || "<empty>"}`);
       }
       return normalizeObjectId(localHead);
+    }
+    // Unpin only when HEAD is provably on another branch or detached; anything else fails closed.
+    const onOtherBranch = localBranch.startsWith("refs/heads/") && localBranch.length > "refs/heads/".length;
+    if (!onOtherBranch && localBranch !== "HEAD") {
+      throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
     }
   }
   process.stderr.write(`wux-review: PR #${pr}: no expected head supplied; reviewing GitHub's current head\n`);
