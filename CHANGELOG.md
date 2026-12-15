@@ -11,6 +11,8 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+## 2026.12.14
+
 ### Fixed
 
 - **Checkout validation.** Review commands, including `wux-review mcp`, now
@@ -23,6 +25,12 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   `LC_ALL=C` and without `LANGUAGE`, keeping non-checkout errors deterministic.
 - **Git work-tree diagnostics.** Bare repositories and invocations from inside
   `.git/` continue to pass through Git's own work-tree error.
+
+### Security
+
+- **Dependency security refresh.** Updated the transitive `cross-spawn`
+  package from 7.0.6 to 7.1.2 for GHSA-w3gc-668g-rf8f, a Windows-only command
+  injection advisory.
 
 ## 2026.11.17
 
