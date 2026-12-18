@@ -6,6 +6,7 @@ import { type CliDeps, parseReviewArgs, runCli } from "../src/cli";
 import { DEFAULT_LENSES } from "../src/review/lenses";
 import { EndSessionFailure } from "../src/review/session";
 import type { Finding, ReviewerName, ReviewResult } from "../src/review/types";
+import { run as execRun, type Run } from "../src/runtime/exec";
 
 const ENTRY = new URL("../src/index.ts", import.meta.url).pathname;
 
@@ -860,6 +861,584 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
+  test("PR JSON and the posted-verdict stderr signal carry the reviewed head", async () => {
+    const dir = gitRepo();
+    const head = "abcdef0123456789abcdef0123456789abcdef01";
+    let target: unknown;
+    try {
+      const deps: CliDeps = {
+        runReviewers: fakeReviewers([], []),
+        getDiff: async (received) => {
+          target = received;
+          return { diff: "diff\n", files: ["x.ts"], head };
+        },
+        postToPr: async (_pr, env) => [
+          { reviewer: "claude" as const, url: "https://github.com/o/r/pull/42#c1", round: env.round ?? 1 },
+          { reviewer: "codex" as const, url: "https://github.com/o/r/pull/42#c2", round: env.round ?? 1 },
+        ],
+      };
+      const { code, stdout, stderr } = await callCli(
+        ["--pr", "42", "--expect-head", head.toUpperCase(), "--json", "--post-to-pr", "42", "--direct"],
+        dir,
+        deps,
+      );
+      expect(code).toBe(0);
+      expect(target).toEqual({ kind: "pr", pr: 42, expectedHead: head, headWaitMs: undefined });
+      expect(JSON.parse(stdout).head).toBe(head);
+      expect(stderr).toContain("verdict posted (round 1, head abcdef012345)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed PR head metadata probe exits 1 before diff or reviewer launch", async () => {
+    const dir = gitRepo();
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: async (cmd) => {
+          expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "isCrossRepository,headRefName"]);
+          return { code: 1, stdout: "", stderr: "gh: metadata service unavailable\n" };
+        },
+        getDiff: async () => {
+          diffCalls += 1;
+          return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+        },
+        runReviewers: async (...args) => {
+          reviewerCalls += 1;
+          return reviewers(...args);
+        },
+      });
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toBe(
+        "wux-review: PR #42: could not read PR head metadata: gh: metadata service unavailable\n",
+      );
+      expect(result.stderr).not.toContain("no expected head supplied");
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("malformed PR head metadata exits 1 before diff or reviewer launch", async () => {
+    const dir = gitRepo();
+    const cases = [
+      { stdout: "not json", detail: "invalid JSON from gh pr view" },
+      { stdout: "null", detail: "invalid response from gh pr view" },
+      { stdout: "[]", detail: "invalid response from gh pr view" },
+      { stdout: JSON.stringify("metadata"), detail: "invalid response from gh pr view" },
+      { stdout: JSON.stringify({ isCrossRepository: false }), detail: "invalid response from gh pr view" },
+      { stdout: JSON.stringify({ headRefName: "feature" }), detail: "invalid response from gh pr view" },
+      { stdout: JSON.stringify({ isCrossRepository: false, headRefName: "" }), detail: "invalid response from gh pr view" },
+      { stdout: JSON.stringify({ isCrossRepository: false, headRefName: "  " }), detail: "invalid response from gh pr view" },
+    ];
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const { stdout, detail } of cases) {
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "isCrossRepository,headRefName"]);
+            return { code: 0, stdout, stderr: "" };
+          },
+          getDiff: async () => {
+            diffCalls += 1;
+            return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe(`wux-review: PR #42: could not read PR head metadata: ${detail}\n`);
+        expect(result.stderr).not.toContain("no expected head supplied");
+      }
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed local branch lookup exits 1 before diff or reviewer launch", async () => {
+    const dir = gitRepo();
+    const cases = [
+      { stderr: "fatal: branch lookup failed\n", detail: "fatal: branch lookup failed" },
+      { stderr: "", detail: "git rev-parse --symbolic-full-name HEAD exited with status 128" },
+    ];
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const { stderr, detail } of cases) {
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            const key = cmd.join(" ");
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            }
+            if (key === "git rev-parse --symbolic-full-name HEAD") {
+              return { code: 128, stdout: "", stderr };
+            }
+            throw new Error(`unexpected command: ${key}`);
+          },
+          getDiff: async () => {
+            diffCalls += 1;
+            return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe(`wux-review: PR #42: could not read local branch: ${detail}\n`);
+        expect(result.stderr).not.toContain("no expected head supplied");
+      }
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an empty successful local branch lookup exits 1 before diff or reviewer launch", async () => {
+    const dir = gitRepo();
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const stdout of ["", "\n"]) {
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            const key = cmd.join(" ");
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            }
+            if (
+              key === "git rev-parse --abbrev-ref HEAD"
+              || key === "git rev-parse --symbolic-full-name HEAD"
+            ) {
+              return { code: 0, stdout, stderr: "" };
+            }
+            throw new Error(`unexpected command: ${key}`);
+          },
+          getDiff: async () => {
+            diffCalls += 1;
+            return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe("wux-review: PR #42: could not read local branch: empty output\n");
+        expect(result.stderr).not.toContain("no expected head supplied");
+      }
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a branch stays pinned when a same-named tag makes the abbreviated ref ambiguous", async () => {
+    const dir = gitRepo();
+    const head = "a".repeat(40);
+    let capturedTarget: unknown;
+    try {
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: async (cmd) => {
+          const key = cmd.join(" ");
+          if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+            return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "release" }), stderr: "" };
+          }
+          if (key === "git rev-parse --abbrev-ref HEAD") {
+            return { code: 0, stdout: "heads/release\n", stderr: "" };
+          }
+          if (key === "git rev-parse --symbolic-full-name HEAD") {
+            return { code: 0, stdout: "refs/heads/release\n", stderr: "" };
+          }
+          if (key === "git rev-parse --verify refs/heads/release") return { code: 0, stdout: `${head}\n`, stderr: "" };
+          throw new Error(`unexpected command: ${key}`);
+        },
+        getDiff: async (target) => {
+          capturedTarget = target;
+          return { diff: "diff\n", files: ["x.ts"], head };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).not.toContain("no expected head supplied");
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, headWaitMs: undefined });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a matching-branch local HEAD lookup failure exits 1 before review", async () => {
+    const dir = gitRepo();
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: async (cmd) => {
+          const key = cmd.join(" ");
+          if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+            return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+          }
+          if (key === "git rev-parse --symbolic-full-name HEAD") {
+            return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
+          }
+          if (key === "git rev-parse --verify refs/heads/feature") {
+            return { code: 128, stdout: "", stderr: "fatal: could not resolve HEAD\n" };
+          }
+          throw new Error(`unexpected command: ${key}`);
+        },
+        getDiff: async () => {
+          diffCalls += 1;
+          return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+        },
+        runReviewers: async (...args) => {
+          reviewerCalls += 1;
+          return reviewers(...args);
+        },
+      });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe(
+        "wux-review: PR #42: could not read local HEAD: fatal: could not resolve HEAD\n",
+      );
+      expect(result.stderr).not.toContain("no expected head supplied");
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("invalid matching-branch local HEAD output exits 1 before review", async () => {
+    const dir = gitRepo();
+    const cases = [
+      { output: "not-a-sha\n", rendered: "not-a-sha" },
+      { output: "1330e01\n", rendered: "1330e01" },
+      { output: "", rendered: "<empty>" },
+    ];
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const { output, rendered } of cases) {
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            const key = cmd.join(" ");
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            }
+            if (key === "git rev-parse --symbolic-full-name HEAD") {
+              return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
+            }
+            if (key === "git rev-parse --verify refs/heads/feature") {
+              return { code: 0, stdout: output, stderr: "" };
+            }
+            throw new Error(`unexpected command: ${key}`);
+          },
+          getDiff: async () => {
+            diffCalls += 1;
+            return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe(
+          `wux-review: PR #42: local HEAD is not a full commit SHA: ${rendered}\n`,
+        );
+        expect(result.stderr).not.toContain("no expected head supplied");
+      }
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("full SHA-1 and SHA-256 matching-branch local heads remain pinned", async () => {
+    const dir = gitRepo();
+    const heads = ["a".repeat(40), "b".repeat(64)];
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const head of heads) {
+        let capturedTarget: unknown;
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            const key = cmd.join(" ");
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            }
+            if (key === "git rev-parse --symbolic-full-name HEAD") {
+              return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
+            }
+            if (key === "git rev-parse --verify refs/heads/feature") {
+              return { code: 0, stdout: `${head}\n`, stderr: "" };
+            }
+            throw new Error(`unexpected command: ${key}`);
+          },
+          getDiff: async (target) => {
+            capturedTarget = target;
+            return { diff: "diff\n", files: ["x.ts"], head };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(0);
+        expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, headWaitMs: undefined });
+      }
+      expect(reviewerCalls).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Real git in a temp repo; only `gh` is mocked. Each git call runs in the
+  // repo (callCli chdirs there), so the pin is checked against real refs.
+  function sameRepoPrRun(headRefName: string, afterGit?: (cmd: string[], stdout: string) => void): Run {
+    return async (cmd, stdin) => {
+      const key = cmd.join(" ");
+      if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName }), stderr: "" };
+      }
+      if (cmd[0] !== "git") throw new Error(`unexpected command: ${key}`);
+      const result = await execRun(cmd, stdin);
+      afterGit?.(cmd, result.stdout);
+      return result;
+    };
+  }
+
+  function repoGit(dir: string, ...args: string[]): string {
+    const p = Bun.spawnSync(["git", ...args], { cwd: dir });
+    if (p.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${p.stderr.toString()}`);
+    return p.stdout.toString().replace(/\n$/, "");
+  }
+
+  test("the pin is the PR branch's own commit even if the checkout switches during the lookup", async () => {
+    const dir = gitRepo();
+    try {
+      repoGit(dir, "branch", "feature", "HEAD~1");
+      repoGit(dir, "checkout", "-q", "feature");
+      const featureHead = repoGit(dir, "rev-parse", "refs/heads/feature");
+      const mainHead = repoGit(dir, "rev-parse", "refs/heads/main");
+      expect(featureHead).not.toBe(mainHead);
+      let switched = false;
+      let capturedTarget: unknown;
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        // As soon as git reports HEAD on the PR branch, another process switches
+        // the checkout to main before any later lookup runs.
+        run: sameRepoPrRun("feature", (_cmd, stdout) => {
+          if (!switched && stdout === "refs/heads/feature\n") {
+            switched = true;
+            repoGit(dir, "checkout", "-q", "main");
+          }
+        }),
+        getDiff: async (target) => {
+          capturedTarget = target;
+          return { diff: "diff\n", files: ["x.ts"], head: featureHead };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(switched).toBe(true);
+      expect(result.code).toBe(0);
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: featureHead, headWaitMs: undefined });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a PR branch name ending in U+00A0 stays pinned to that branch, not a trimmed twin", async () => {
+    const dir = gitRepo();
+    const nbspBranch = "feature\u00a0";
+    try {
+      repoGit(dir, "branch", "feature", "HEAD~1");
+      repoGit(dir, "branch", nbspBranch, "HEAD");
+      repoGit(dir, "checkout", "-q", nbspBranch);
+      const nbspHead = repoGit(dir, "rev-parse", `refs/heads/${nbspBranch}`);
+      expect(nbspHead).not.toBe(repoGit(dir, "rev-parse", "refs/heads/feature"));
+      let capturedTarget: unknown;
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: sameRepoPrRun(nbspBranch),
+        getDiff: async (target) => {
+          capturedTarget = target;
+          return { diff: "diff\n", files: ["x.ts"], head: nbspHead };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).not.toContain("no expected head supplied");
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: nbspHead, headWaitMs: undefined });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a checkout on a U+00A0-suffixed twin of the PR branch is another branch, so the PR stays unpinned", async () => {
+    const dir = gitRepo();
+    const nbspBranch = "feature\u00a0";
+    try {
+      repoGit(dir, "branch", "feature", "HEAD~1");
+      repoGit(dir, "branch", nbspBranch, "HEAD");
+      repoGit(dir, "checkout", "-q", nbspBranch);
+      let capturedTarget: unknown;
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: sameRepoPrRun("feature"),
+        getDiff: async (target) => {
+          capturedTarget = target;
+          return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe("wux-review: PR #42: no expected head supplied; reviewing GitHub's current head\n");
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: undefined, headWaitMs: undefined });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a detached HEAD leaves a same-repository PR unpinned with one note", async () => {
+    const dir = gitRepo();
+    try {
+      repoGit(dir, "branch", "feature");
+      repoGit(dir, "checkout", "-q", "--detach", "feature");
+      let capturedTarget: unknown;
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: sameRepoPrRun("feature"),
+        getDiff: async (target) => {
+          capturedTarget = target;
+          return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe("wux-review: PR #42: no expected head supplied; reviewing GitHub's current head\n");
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: undefined, headWaitMs: undefined });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("HEAD symbolically on a tag exits 1 before diff or reviewer launch", async () => {
+    const dir = gitRepo();
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      repoGit(dir, "branch", "release");
+      repoGit(dir, "tag", "release");
+      repoGit(dir, "symbolic-ref", "HEAD", "refs/tags/release");
+      expect(repoGit(dir, "rev-parse", "--symbolic-full-name", "HEAD")).toBe("refs/tags/release");
+      const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+        loadConfig: async () => ({}),
+        run: sameRepoPrRun("release"),
+        getDiff: async () => {
+          diffCalls += 1;
+          return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+        },
+        runReviewers: async (...args) => {
+          reviewerCalls += 1;
+          return reviewers(...args);
+        },
+      });
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toBe(
+        "wux-review: PR #42: could not read local branch: unexpected output \"refs/tags/release\"\n",
+      );
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("any branch lookup output other than refs/heads/<name> or HEAD exits 1 before review", async () => {
+    const dir = gitRepo();
+    const cases = [
+      { stdout: "refs/tags/feature\n", shown: "refs/tags/feature" },
+      { stdout: "refs/remotes/origin/feature\n", shown: "refs/remotes/origin/feature" },
+      { stdout: "refs/notes/feature\n", shown: "refs/notes/feature" },
+      { stdout: "heads/feature\n", shown: "heads/feature" },
+      { stdout: "feature\n", shown: "feature" },
+      { stdout: "refs/heads/\n", shown: "refs/heads/" },
+      { stdout: "HEAD \n", shown: "HEAD " },
+      { stdout: " \t\n", shown: " \t" },
+    ];
+    let diffCalls = 0;
+    let reviewerCalls = 0;
+    const reviewers = fakeReviewers([], []);
+    try {
+      for (const { stdout, shown } of cases) {
+        const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
+          loadConfig: async () => ({}),
+          run: async (cmd) => {
+            const key = cmd.join(" ");
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            }
+            if (key === "git rev-parse --symbolic-full-name HEAD") {
+              return { code: 0, stdout, stderr: "" };
+            }
+            throw new Error(`unexpected command: ${key}`);
+          },
+          getDiff: async () => {
+            diffCalls += 1;
+            return { diff: "diff\n", files: ["x.ts"], head: "a".repeat(40) };
+          },
+          runReviewers: async (...args) => {
+            reviewerCalls += 1;
+            return reviewers(...args);
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe(
+          `wux-review: PR #42: could not read local branch: unexpected output ${JSON.stringify(shown)}\n`,
+        );
+      }
+      expect(diffCalls).toBe(0);
+      expect(reviewerCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a void-returning injected postToPr is tolerated (no signal, no crash) — pre-#100 seam compat", async () => {
     const dir = gitRepo();
     let called = false;
@@ -1164,6 +1743,16 @@ describe("parseReviewArgs", () => {
     expect(parseReviewArgs(["--pr", "7"]).pr).toBe(7);
     for (const bad of ["0", "-1", "abc", "0x10", "1e3", "+5", "3.5", " 5 "]) {
       expect(() => parseReviewArgs(["--pr", bad])).toThrow();
+    }
+  });
+
+  test("--expect-head accepts a full object id and rejects invalid SHAs", () => {
+    const sha1 = "a".repeat(40);
+    const sha256 = "b".repeat(64);
+    expect(parseReviewArgs(["--pr", "7", "--expect-head", sha1.toUpperCase()]).expectedHead).toBe(sha1);
+    expect(parseReviewArgs(["--pr", "7", "--expect-head", sha256.toUpperCase()]).expectedHead).toBe(sha256);
+    for (const bad of ["abc123", "g".repeat(40), "a".repeat(39), "a".repeat(41)]) {
+      expect(() => parseReviewArgs(["--pr", "7", "--expect-head", bad])).toThrow("valid full commit SHA");
     }
   });
 
