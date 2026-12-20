@@ -102,9 +102,11 @@ describe("runReview", () => {
     let capturedTarget: unknown;
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
+      if (cmd[1] === "for-each-ref") return { code: 0, stdout: "origin\n", stderr: "" };
+      if (cmd[1] === "remote") return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
       if (cmd[1] === "check-ref-format") return execRun(cmd);
-      if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+      if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
       }
       if (key === "git rev-parse --symbolic-full-name HEAD") {
         return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
@@ -143,8 +145,8 @@ describe("runReview", () => {
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
       if (cmd[1] === "check-ref-format") return execRun(cmd);
-      if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+      if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
       }
       if (key === "git rev-parse --symbolic-full-name HEAD") {
         return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
@@ -187,7 +189,7 @@ describe("runReview", () => {
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
       if (cmd[1] === "check-ref-format") return execRun(cmd);
-      if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
+      if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
         return {
           code: 0,
           stdout: JSON.stringify({
@@ -245,8 +247,8 @@ describe("runReview", () => {
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
       if (cmd[1] === "check-ref-format") return execRun(cmd);
-      if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+      if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
       }
       if (key === "git rev-parse --symbolic-full-name HEAD") {
         return { code: 0, stdout: "refs/heads/other\n", stderr: "" };

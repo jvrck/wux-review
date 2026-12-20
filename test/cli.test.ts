@@ -1119,7 +1119,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
         loadConfig: async () => ({}),
         run: async (cmd) => {
-          expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "isCrossRepository,headRefName"]);
+          expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "isCrossRepository,headRefName,url"]);
           return { code: 1, stdout: "", stderr: "gh: metadata service unavailable\n" };
         },
         getDiff: async () => {
@@ -1164,7 +1164,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         const result = await callCli(["--pr", "42", "--direct", "--json"], dir, {
           loadConfig: async () => ({}),
           run: async (cmd) => {
-            expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "isCrossRepository,headRefName"]);
+            expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "isCrossRepository,headRefName,url"]);
             return { code: 0, stdout, stderr: "" };
           },
           getDiff: async () => {
@@ -1204,8 +1204,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           run: async (cmd) => {
             const key = cmd.join(" ");
             if (cmd[1] === "check-ref-format") return execRun(cmd);
-            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
             }
             if (key === "git rev-parse --symbolic-full-name HEAD") {
               return { code: 128, stdout: "", stderr };
@@ -1245,8 +1245,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           run: async (cmd) => {
             const key = cmd.join(" ");
             if (cmd[1] === "check-ref-format") return execRun(cmd);
-            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
             }
             if (
               key === "git rev-parse --abbrev-ref HEAD"
@@ -1286,9 +1286,11 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         loadConfig: async () => ({}),
         run: async (cmd) => {
           const key = cmd.join(" ");
+          if (cmd[1] === "for-each-ref") return { code: 0, stdout: "origin\n", stderr: "" };
+          if (cmd[1] === "remote") return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
           if (cmd[1] === "check-ref-format") return execRun(cmd);
-          if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-            return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "release" }), stderr: "" };
+          if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+            return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "release", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
           }
           if (key === "git rev-parse --abbrev-ref HEAD") {
             return { code: 0, stdout: "heads/release\n", stderr: "" };
@@ -1324,8 +1326,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         run: async (cmd) => {
           const key = cmd.join(" ");
           if (cmd[1] === "check-ref-format") return execRun(cmd);
-          if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-            return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+          if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+            return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
           }
           if (key === "git rev-parse --symbolic-full-name HEAD") {
             return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
@@ -1373,8 +1375,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           run: async (cmd) => {
             const key = cmd.join(" ");
             if (cmd[1] === "check-ref-format") return execRun(cmd);
-            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
             }
             if (key === "git rev-parse --symbolic-full-name HEAD") {
               return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
@@ -1419,9 +1421,11 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           loadConfig: async () => ({}),
           run: async (cmd) => {
             const key = cmd.join(" ");
+            if (cmd[1] === "for-each-ref") return { code: 0, stdout: "origin\n", stderr: "" };
+            if (cmd[1] === "remote") return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
             if (cmd[1] === "check-ref-format") return execRun(cmd);
-            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
             }
             if (key === "git rev-parse --symbolic-full-name HEAD") {
               return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
@@ -1452,13 +1456,13 @@ describe("review pipeline (in-process, injected reviewers)", () => {
   // Real git in a temp repo; only `gh` is mocked. Each git call runs in the
   // repo (callCli chdirs there), so the pin is checked against real refs.
   function sameRepoPrRun(headRefName: string, afterGit?: (cmd: string[], stdout: string) => void): Run {
-    return async (cmd, stdin) => {
+    return async (cmd, ...args) => {
       const key = cmd.join(" ");
-      if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName }), stderr: "" };
+      if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+        return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName, url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
       }
       if (cmd[0] !== "git") throw new Error(`unexpected command: ${key}`);
-      const result = await execRun(cmd, stdin);
+      const result = await execRun(cmd, ...args);
       afterGit?.(cmd, result.stdout);
       return result;
     };
@@ -1468,6 +1472,12 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const p = Bun.spawnSync(["git", ...args], { cwd: dir });
     if (p.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${p.stderr.toString()}`);
     return p.stdout.toString().replace(/\n$/, "");
+  }
+
+  function trackFixtureBranch(dir: string, branch: string): void {
+    repoGit(dir, "remote", "add", "origin", "https://github.com/example/checkout.git");
+    repoGit(dir, "config", `branch.${branch}.remote`, "origin");
+    repoGit(dir, "config", `branch.${branch}.merge`, `refs/heads/${branch}`);
   }
 
   test.each([
@@ -1623,9 +1633,7 @@ esac
   test("head discovery uses the review cwd", async () => {
     const dir = gitRepo();
     try {
-      repoGit(dir, "remote", "add", "origin", "https://github.com/example/checkout.git");
-      repoGit(dir, "config", "branch.main.remote", "origin");
-      repoGit(dir, "config", "branch.main.merge", "refs/heads/main");
+      trackFixtureBranch(dir, "main");
       const sha = repoGit(dir, "rev-parse", "HEAD");
       let pin: string | undefined;
       await runReview({ pr: 42, cwd: dir, direct: true }, {
@@ -1650,6 +1658,7 @@ esac
   test("the pin is the PR branch's own commit even if the checkout switches during the lookup", async () => {
     const dir = gitRepo();
     try {
+      trackFixtureBranch(dir, "feature");
       repoGit(dir, "branch", "feature", "HEAD~1");
       repoGit(dir, "checkout", "-q", "feature");
       const featureHead = repoGit(dir, "rev-parse", "refs/heads/feature");
@@ -1688,6 +1697,7 @@ esac
     const selected = same ? checkout : "https://github.com/example/other";
     process.env.GH_REPO = same ? "example/checkout" : "example/other";
     try {
+      trackFixtureBranch(dir, "main");
       const head = repoGit(dir, "rev-parse", "HEAD");
       let expectedHead: string | undefined;
       const result = await callCli(["--pr", "42", "--direct"], dir, {
@@ -1696,9 +1706,6 @@ esac
             return { code: 0, stdout: JSON.stringify({
               isCrossRepository: false, headRefName: "main", url: `${selected}/pull/42`,
             }), stderr: "" };
-          }
-          if (cmd.join(" ") === "env -u GH_REPO gh repo view --json url --jq .url") {
-            return { code: 0, stdout: checkout + "\n", stderr: "" };
           }
           if (cmd[0] !== "git") throw new Error(`unexpected command: ${cmd.join(" ")}`);
           return execRun(cmd);
@@ -1745,6 +1752,7 @@ esac
   test.each(["feature\u00a0", "\u00a0"])("the exact U+00A0 branch %j stays pinned", async (nbspBranch) => {
     const dir = gitRepo();
     try {
+      trackFixtureBranch(dir, nbspBranch);
       repoGit(dir, "branch", "feature", "HEAD~1");
       repoGit(dir, "branch", nbspBranch, "HEAD");
       repoGit(dir, "checkout", "-q", nbspBranch);
@@ -1890,8 +1898,8 @@ esac
           run: async (cmd) => {
             const key = cmd.join(" ");
             if (cmd[1] === "check-ref-format") return execRun(cmd);
-            if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
-              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
+            if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+              return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
             }
             if (key === "git rev-parse --symbolic-full-name HEAD") {
               return { code: 0, stdout, stderr: "" };

@@ -402,6 +402,23 @@ async function validBranchName(name: string, run: Run): Promise<boolean> {
   return checked.code === 0 && checked.stdout === name + "\n";
 }
 
+// Git reports the configured tracking remote of this exact branch, independent
+// of gh's default repository. Local paths and unknown URL forms cannot prove a pin.
+async function upstreamRepository(ref: string, run: Run): Promise<string | undefined> {
+  const upstream = await run(["git", "for-each-ref", "--format=%(upstream:remotename)", ref]);
+  if (upstream.code !== 0 || !upstream.stdout) {
+    throw new WuxReviewError(`could not read upstream for ${ref}: ${upstream.stderr.trim() || "branch unavailable"}`);
+  }
+  const remote = upstream.stdout.replace(/\n$/, "");
+  if (!remote || remote === ".") return undefined;
+  const result = await run(["git", "remote", "get-url", "--", remote]);
+  if (result.code !== 0) throw new WuxReviewError(`could not read upstream URL for ${ref}`);
+  const url = result.stdout.replace(/\n$/, "");
+  const match = /^(?:https?:\/\/|ssh:\/\/git@)([\w.-]+)\/([\w.-]+\/[\w.-]+)\/?$/i.exec(url)
+    ?? /^git@([\w.-]+):([\w.-]+\/[\w.-]+)\/?$/i.exec(url);
+  return match ? `${match[1]}/${match[2]!.replace(/\.git$/, "")}`.toLowerCase() : undefined;
+}
+
 async function resolveExpectedHead(pr: number, explicit: string | undefined, run: Run): Promise<string | undefined> {
   if (explicit !== undefined) {
     if (!isObjectId(explicit)) {
@@ -409,9 +426,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     }
     return normalizeObjectId(explicit);
   }
-  const repoOverride = Boolean(process.env.GH_REPO);
-  const fields = repoOverride ? "isCrossRepository,headRefName,url" : "isCrossRepository,headRefName";
-  const view = await run(["gh", "pr", "view", String(pr), "--json", fields]);
+  const view = await run(["gh", "pr", "view", String(pr), "--json", "isCrossRepository,headRefName,url"]);
   if (view.code !== 0) {
     const detail = view.stderr.trim() || `gh pr view exited with status ${view.code}`;
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: ${detail}`);
@@ -433,21 +448,14 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
   ) {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
-  let sameRepository = !prHead.isCrossRepository;
-  if (sameRepository && repoOverride) {
-    // For a non-fork PR, its canonical URL identifies the head repository too.
-    // Resolve the checkout independently of the override, including the host.
-    if (typeof prHead.url !== "string" || !prHead.url) {
-      throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: missing pull request URL`);
+  if (!prHead.isCrossRepository) {
+    // For a non-fork PR the canonical PR URL also identifies its head repository.
+    const repo = typeof prHead.url === "string"
+      ? /^https?:\/\/([\w.-]+\/[\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(prHead.url)
+      : null;
+    if (!repo || repo[2] !== String(pr)) {
+      throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid pull request URL`);
     }
-    const checkout = await run(["env", "-u", "GH_REPO", "gh", "repo", "view", "--json", "url", "--jq", ".url"]);
-    const url = checkout.stdout.trim();
-    if (checkout.code !== 0 || !url) {
-      throw new WuxReviewError(`PR #${pr}: could not resolve checkout repository: ${checkout.stderr.trim() || "missing repository URL"}`);
-    }
-    sameRepository = prHead.url === `${url}/pull/${pr}`;
-  }
-  if (sameRepository) {
     const branch = await run(["git", "rev-parse", "--symbolic-full-name", "HEAD"]);
     if (branch.code !== 0) {
       const detail = branch.stderr.trim() || `git rev-parse --symbolic-full-name HEAD exited with status ${branch.code}`;
@@ -473,12 +481,13 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
       if (!isObjectId(localHead)) {
         throw new WuxReviewError(`PR #${pr}: local HEAD is not a full commit SHA: ${localHead || "<empty>"}`);
       }
-      return normalizeObjectId(localHead);
-    }
-    // Unpin only when HEAD is provably on another branch or detached; anything else fails closed.
-    const onOtherBranch = localBranch.startsWith("refs/heads/") && localBranch.length > "refs/heads/".length;
-    if (localBranch !== "HEAD" && (!onOtherBranch || !(await validBranchName(localBranch.slice("refs/heads/".length), run)))) {
-      throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
+      if (await upstreamRepository(prBranchRef, run) === repo[1]!.toLowerCase()) {
+        return normalizeObjectId(localHead);
+      }
+    } else if (localBranch !== "HEAD") {
+      if (!localBranch.startsWith("refs/heads/") || !(await validBranchName(localBranch.slice("refs/heads/".length), run))) {
+        throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
+      }
     }
   }
   process.stderr.write(`wux-review: PR #${pr}: no expected head supplied; reviewing GitHub's current head\n`);
