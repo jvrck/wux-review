@@ -404,7 +404,8 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
   if (
     typeof prHead.isCrossRepository !== "boolean"
     || typeof prHead.headRefName !== "string"
-    || prHead.headRefName.trim() === ""
+    || prHead.headRefName === ""
+    || /[\x00-\x20\x7f]/.test(prHead.headRefName)
   ) {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
