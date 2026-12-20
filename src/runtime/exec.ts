@@ -6,12 +6,14 @@ export interface RunResult {
   stderr: string;
 }
 
-export type Run = (cmd: string[], stdin?: string) => Promise<RunResult>;
+export type Run = (cmd: string[], stdin?: string, signal?: AbortSignal) => Promise<RunResult>;
 
-export const run: Run = async (cmd: string[], stdin?: string): Promise<RunResult> => {
+export const run: Run = async (cmd, stdin, signal): Promise<RunResult> => {
   const proc = Bun.spawn(cmd, {
     // Bun otherwise spawns with the startup environment, losing in-process Git overrides.
     env: { ...process.env },
+    signal,
+    killSignal: signal ? "SIGKILL" : undefined,
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",

@@ -15,7 +15,7 @@ export interface DiffClock {
 }
 
 const defaultClock: DiffClock = {
-  now: Date.now,
+  now: () => performance.now(),
   sleep: Bun.sleep,
 };
 
@@ -118,17 +118,31 @@ async function waitForExpectedHead(
   run: Run,
   clock: DiffClock,
 ): Promise<void> {
-  const deadline = clock.now() + Math.max(0, waitMs);
-  let actual = await readPrHead(pr, run);
-  while (actual !== expected) {
-    if (clock.now() >= deadline) throw headMismatch(pr, actual, expected);
-    await clock.sleep(Math.min(250, Math.max(1, deadline - clock.now())));
-    actual = await readPrHead(pr, run);
+  const deadline = clock.now() + waitMs;
+  // All probes share the same deadline, including time spent in earlier probes and sleeps.
+  const signal = AbortSignal.timeout(waitMs);
+  const timeout = () => new WuxReviewError(`PR #${pr} timed out checking for expected head ${expected}; push may not have landed`);
+  for (;;) {
+    let actual: string;
+    try {
+      actual = await readPrHead(pr, run, signal);
+    } catch (error) {
+      if (signal.aborted) throw timeout();
+      throw error;
+    }
+    const remaining = deadline - clock.now();
+    if (actual === expected) {
+      if (signal.aborted || remaining < 0) throw timeout();
+      return;
+    }
+    if (remaining <= 0 || signal.aborted) throw headMismatch(pr, actual, expected);
+    await clock.sleep(Math.min(250, remaining));
+    if (clock.now() >= deadline || signal.aborted) throw headMismatch(pr, actual, expected);
   }
 }
 
-async function readPrHead(pr: number, run: Run): Promise<string> {
-  const raw = await capture(run, ["gh", "pr", "view", String(pr), "--json", "headRefOid"]);
+async function readPrHead(pr: number, run: Run, signal?: AbortSignal): Promise<string> {
+  const raw = await capture(run, ["gh", "pr", "view", String(pr), "--json", "headRefOid"], signal);
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new WuxReviewError(`gh pr view ${pr}: invalid JSON response`); }
   if (typeof value !== "object" || value === null || !isObjectId((value as { headRefOid?: unknown }).headRefOid)) {
@@ -442,8 +456,8 @@ async function noIndexDiff(run: Run, file: string): Promise<string> {
   return result.stdout;
 }
 
-async function capture(run: Run, cmd: string[]): Promise<string> {
-  const result = await run(cmd);
+async function capture(run: Run, cmd: string[], signal?: AbortSignal): Promise<string> {
+  const result = await run(cmd, undefined, signal);
   if (result.code !== 0) {
     throw captureError(cmd, result.stderr, result.code);
   }
