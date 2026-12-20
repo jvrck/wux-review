@@ -773,7 +773,10 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const other = gitRepo("other.txt");
     try {
       renameSync(join(incomplete, ".git", "objects"), join(incomplete, "objects-aside"));
-      writeFileSync(join(incomplete, ".wux-review.yml"), "check: git diff --name-only HEAD~1 HEAD\n");
+      const tip = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: other });
+      expect(tip.exitCode).toBe(0);
+      const head = tip.stdout.toString().trim();
+      writeFileSync(join(incomplete, ".wux-review.yml"), `check: git diff --name-only ${head}~1 ${head}\n`);
       const result = await run(["check"], { GIT_COMMON_DIR: join(other, ".git") }, incomplete);
       expect(result).toEqual({
         code: 1,
