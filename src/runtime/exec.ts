@@ -9,19 +9,35 @@ export interface RunResult {
 export type Run = (cmd: string[], stdin?: string, signal?: AbortSignal) => Promise<RunResult>;
 
 export const run: Run = async (cmd, stdin, signal): Promise<RunResult> => {
+  const ownGroup = signal !== undefined && process.platform !== "win32";
   const proc = Bun.spawn(cmd, {
     // Bun otherwise spawns with the startup environment, losing in-process Git overrides.
     env: { ...process.env },
+    detached: ownGroup,
     signal,
     killSignal: signal ? "SIGKILL" : undefined,
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, stdout, stderr };
+  // A helper can keep the probe's pipes open after gh exits. At the deadline
+  // stop the whole process group created for this invocation.
+  const stopGroup = () => {
+    try {
+      process.kill(-proc.pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+  };
+  if (ownGroup) signal.addEventListener("abort", stopGroup, { once: true });
+  try {
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { code, stdout, stderr };
+  } finally {
+    if (ownGroup) signal.removeEventListener("abort", stopGroup);
+  }
 };
