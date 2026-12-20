@@ -1497,6 +1497,45 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
+  test.each([true, false])("GH_REPO pins a matching branch only in the resolved checkout repository (same=%p)", async (same) => {
+    const dir = gitRepo();
+    const previousRepo = process.env.GH_REPO;
+    const checkout = "https://github.com/example/checkout";
+    const selected = same ? checkout : "https://github.com/example/other";
+    process.env.GH_REPO = same ? "example/checkout" : "example/other";
+    try {
+      const head = repoGit(dir, "rev-parse", "HEAD");
+      let expectedHead: string | undefined;
+      const result = await callCli(["--pr", "42", "--direct"], dir, {
+        run: async (cmd) => {
+          if (cmd[0] === "gh" && cmd[1] === "pr") {
+            return { code: 0, stdout: JSON.stringify({
+              isCrossRepository: false, headRefName: "main", url: `${selected}/pull/42`,
+            }), stderr: "" };
+          }
+          if (cmd.join(" ") === "env -u GH_REPO gh repo view --json url --jq .url") {
+            return { code: 0, stdout: checkout + "\n", stderr: "" };
+          }
+          if (cmd[0] !== "git") throw new Error(`unexpected command: ${cmd.join(" ")}`);
+          return execRun(cmd);
+        },
+        getDiff: async (target) => {
+          if (target.kind !== "pr") throw new Error("expected a PR");
+          expectedHead = target.expectedHead;
+          return { diff: "diff\n", files: ["x.ts"], head };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(result.code).toBe(0);
+      expect(expectedHead).toBe(same ? head : undefined);
+      expect(result.stderr).toBe(same ? "" : "wux-review: PR #42: no expected head supplied; reviewing GitHub's current head\n");
+    } finally {
+      if (previousRepo === undefined) delete process.env.GH_REPO;
+      else process.env.GH_REPO = previousRepo;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a deleted PR branch requires an exact ref read even when a tag has its full name", async () => {
     const dir = gitRepo();
     try {
