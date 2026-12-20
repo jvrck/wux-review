@@ -108,7 +108,7 @@ describe("runReview", () => {
       if (key === "git rev-parse --symbolic-full-name HEAD") {
         return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
       }
-      if (key === "git rev-parse --verify refs/heads/feature") return { code: 0, stdout: `${localHead}\n`, stderr: "" };
+      if (key === "git show-ref --verify --hash refs/heads/feature") return { code: 0, stdout: `${localHead}\n`, stderr: "" };
       throw new Error(`unexpected command: ${key}`);
     };
     const result = await runReview(
@@ -147,7 +147,7 @@ describe("runReview", () => {
       if (key === "git rev-parse --symbolic-full-name HEAD") {
         return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
       }
-      if (key === "git rev-parse --verify refs/heads/feature") return { code: 0, stdout: `${"a".repeat(41)}\n`, stderr: "" };
+      if (key === "git show-ref --verify --hash refs/heads/feature") return { code: 0, stdout: `${"a".repeat(41)}\n`, stderr: "" };
       throw new Error(`unexpected command: ${key}`);
     };
     try {
@@ -199,7 +199,7 @@ describe("runReview", () => {
         localLookups++;
         return { code: 0, stdout: "refs/heads/feature\n", stderr: "" };
       }
-      if (key === "git rev-parse --verify refs/heads/feature") {
+      if (key === "git show-ref --verify --hash refs/heads/feature") {
         localLookups++;
         return { code: 0, stdout: `${"a".repeat(40)}\n`, stderr: "" };
       }
@@ -247,7 +247,7 @@ describe("runReview", () => {
       if (key === "git rev-parse --symbolic-full-name HEAD") {
         return { code: 0, stdout: "refs/heads/other\n", stderr: "" };
       }
-      if (key === "git rev-parse --verify refs/heads/feature") return { code: 0, stdout: `${"a".repeat(40)}\n`, stderr: "" };
+      if (key === "git show-ref --verify --hash refs/heads/feature") return { code: 0, stdout: `${"a".repeat(40)}\n`, stderr: "" };
       throw new Error(`unexpected command: ${key}`);
     };
     try {

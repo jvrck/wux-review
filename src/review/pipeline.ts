@@ -420,9 +420,9 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     const prBranchRef = `refs/heads/${prHead.headRefName}`;
     if (localBranch === prBranchRef) {
       // Read the PR branch ref itself, not HEAD, so a checkout switch between lookups cannot pin another branch's commit.
-      const head = await run(["git", "rev-parse", "--verify", prBranchRef]);
+      const head = await run(["git", "show-ref", "--verify", "--hash", prBranchRef]);
       if (head.code !== 0) {
-        const detail = head.stderr.trim() || `git rev-parse --verify ${prBranchRef} exited with status ${head.code}`;
+        const detail = head.stderr.trim() || `git show-ref --verify --hash ${prBranchRef} exited with status ${head.code}`;
         throw new WuxReviewError(`PR #${pr}: could not read local HEAD: ${detail}`);
       }
       const localHead = head.stdout.trim();
