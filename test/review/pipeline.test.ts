@@ -106,7 +106,28 @@ describe("runReview", () => {
     expect(writes).toEqual([]);
   });
 
-  test("defaults the expected PR head to local HEAD when checked out on its branch", async () => {
+  test.skipIf(process.platform === "win32")("only bounded PR probes start a detached process group", async () => {
+    const sha = "a".repeat(40);
+    const group = Number(Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(process.pid)]).stdout.toString());
+    expect(group).toBeGreaterThan(0);
+    const groups: number[] = [];
+    const run: Run = async (cmd, ...args) => {
+      const child = await execRun(["sh", "-c", "ps -o pgid= -p $$"], ...args);
+      expect(child.code).toBe(0);
+      groups.push(Number(child.stdout.trim()));
+      if (cmd[2] === "view") return { code: 0, stdout: JSON.stringify({ headRefOid: sha }), stderr: "" };
+      return { code: 1, stdout: "", stderr: "fixture diff stop" };
+    };
+    await expect(runReview({ pr: 42, expectedHead: sha, signal: new AbortController().signal }, {
+      run, loadConfig: async () => ({}),
+    })).rejects.toThrow("fixture diff stop");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toBeGreaterThan(0);
+    expect(groups[0]).not.toBe(group);
+    expect(groups[1]).toBe(group);
+  });
+
+  test("GH_REPO selects the tracked PR even when the gh default is another repository", async () => {
     const localHead = "a".repeat(40);
     let capturedTarget: unknown;
     const run: Run = async (cmd) => {
@@ -114,7 +135,11 @@ describe("runReview", () => {
       if (cmd[1] === "for-each-ref") return { code: 0, stdout: "origin\n", stderr: "" };
       if (cmd[1] === "remote") return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
       if (cmd[1] === "check-ref-format") return execRun(cmd);
-      if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
+      if (key === "env -u GH_REPO gh repo view --json url --jq .url") {
+        return { code: 0, stdout: "https://github.com/example/default\n", stderr: "" };
+      }
+      if (key === "gh pr view 42 --json isCrossRepository,headRefName,url" || key === "gh pr view 42 --json isCrossRepository,headRefName") {
+        expect(process.env.GH_REPO).toBe("example/checkout");
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
       }
       if (key === "git rev-parse --symbolic-full-name HEAD") {
@@ -123,25 +148,32 @@ describe("runReview", () => {
       if (key === "git show-ref --verify --hash refs/heads/feature") return { code: 0, stdout: `${localHead}\n`, stderr: "" };
       throw new Error(`unexpected command: ${key}`);
     };
-    const result = await runReview(
-      { pr: 42, direct: true },
-      {
-        loadConfig: async () => ({ prHeadWaitMs: 1234 }),
-        run,
-        getDiff: async (target) => {
-          capturedTarget = target;
-          return { diff: "diff\n", files: ["x.ts"], head: localHead };
+    const previous = process.env.GH_REPO;
+    process.env.GH_REPO = "example/checkout";
+    try {
+      const result = await runReview(
+        { pr: 42, direct: true },
+        {
+          loadConfig: async () => ({ prHeadWaitMs: 1234 }),
+          run,
+          getDiff: async (target) => {
+            capturedTarget = target;
+            return { diff: "diff\n", files: ["x.ts"], head: localHead };
+          },
+          runReviewers: async () => ({
+            sessionId: "s",
+            claude: { reviewer: "claude", verdict: "approve", findings: [] },
+            codex: { reviewer: "codex", verdict: "approve", findings: [] },
+          }),
         },
-        runReviewers: async () => ({
-          sessionId: "s",
-          claude: { reviewer: "claude", verdict: "approve", findings: [] },
-          codex: { reviewer: "codex", verdict: "approve", findings: [] },
-        }),
-      },
-    );
+      );
 
-    expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: localHead, headWaitMs: 1234 });
-    expect(result.head).toBe(localHead);
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: localHead, headWaitMs: 1234 });
+      expect(result.head).toBe(localHead);
+    } finally {
+      if (previous === undefined) delete process.env.GH_REPO;
+      else process.env.GH_REPO = previous;
+    }
   });
 
   test("rejects a matching-branch local HEAD with an invalid object-id length", async () => {

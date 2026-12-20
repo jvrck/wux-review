@@ -270,6 +270,23 @@ describe("review_diff MCP server", () => {
     });
   });
 
+  test("MCP refuses a different head from a pinned diff source before review", async () => {
+    const expected = "a".repeat(40);
+    const actual = "b".repeat(40);
+    let launches = 0;
+    await withServer({
+      loadConfig: async () => ({}),
+      getDiff: async () => ({ diff: "diff\n", files: [], head: actual }),
+      runReviewers: async (...args) => { launches++; return fakeReviewers([], [])(...args); },
+    }, async (client) => {
+      const result = await client.callTool({ name: "review_diff", arguments: { pr: 42, expect_head: expected } });
+      expect(launches).toBe(0);
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain(actual);
+      expect(textOf(result)).toContain(expected);
+    });
+  });
+
   test("expect_head reaches the shared PR pipeline and invalid SHAs are rejected", async () => {
     const head = "a".repeat(40);
     const mixedCaseHead = "aA".repeat(20);

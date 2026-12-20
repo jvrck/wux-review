@@ -215,6 +215,26 @@ describe("getDiff", () => {
     expect(diffRead).toBe(false);
   });
 
+  test("an unpinned initial probe shares the zero-wait deadline", async () => {
+    let diffCalls = 0;
+    let cancelled = false;
+    const run: Run = async (cmd, _stdin, signal) => {
+      if (cmd[2] === "diff") { diffCalls++; return ok("diff\n"); }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 1600);
+        signal?.addEventListener("abort", () => { cancelled = true; clearTimeout(timer); resolve(); }, { once: true });
+      });
+      return ok(JSON.stringify({ headRefOid: EXPECTED_HEAD }));
+    };
+    const start = performance.now();
+    const result = await getDiff({ kind: "pr", pr: 42, headWaitMs: 0 }, run).catch((error: Error) => error);
+    expect(diffCalls).toBe(0);
+    expect(cancelled).toBe(true);
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toMatch(/PR #42.*timed out/);
+    expect(performance.now() - start).toBeLessThan(1350);
+  });
+
   test("zero wait accepts an immediately matching probe without retry", async () => {
     const calls: string[] = [];
     const run: Run = async (cmd) => {
