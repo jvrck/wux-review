@@ -26,7 +26,7 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 - **Pinned pull-request reviews.** `--pr` defaults to local `HEAD` on a matching
   branch whose upstream identifies the PR's repository. `--expect-head` supplies
   an explicit SHA. The wait for that SHA includes discovery. A zero wait makes
-  one probe with a one-second total limit. JSON records the full head SHA, and
+  one probe with a one-second total limit. JSON records the full observed head SHA, and
   PR comments and the posted-verdict message show its short form.
 
 ## 2026.12.14

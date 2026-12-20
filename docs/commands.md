@@ -168,8 +168,10 @@ instead opens with a visible header line:
 ```
 
 Detect a new verdict by the **round number** (or the comment `updatedAt` / the
-header timestamp), never by the comment count. The `head` is the reviewed PR
-commit (shortened in the header and full in `--json`). `round` comes from the
+header timestamp), never by the comment count. The `head` field records the observed PR head
+(shortened in the header and full in `--json`). The CLI checks the head before
+and after fetching the diff. If the head changes and returns to the same SHA
+between checks, the diff can come from the intervening commit. `round` comes from the
 `--session` state (round 1 on the first review of a session or a one-shot;
 incremented each re-review), and the header `verdict` is that leg's own
 `clean`/`must-fix`. The HTML marker keys are unchanged, so marker-grep tooling is

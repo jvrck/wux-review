@@ -13,7 +13,7 @@ for the full format.
 
 ## 1. Resolve the target
 - A pull request: `--pr <n>`; after a push, use `--expect-head <sha>` to wait
-  for and record that PR head.
+  for GitHub to report that SHA before fetching the diff.
 - A ref, a range, or the working tree: pass `<ref>` (e.g. `HEAD~1`, `main..HEAD`), or omit it to review the uncommitted working tree.
 
 ## 2. Run the review
@@ -57,7 +57,7 @@ PY
 ```
 
 ## 3. Act on the verdict
-- **`block`** (either reviewer raised a must-fix): apply the must-fix items — *you* own the fix; `wux-review` never edits code — then re-review with the **same** stable `--session <id>` you used on the first run. After pushing, pass the pushed commit as `--expect-head <sha>`; wux-review waits for that PR head and never reviews the stale one. Each re-review is context-aware — the leg is fed its own prior-round findings (persisted from the previous run *under that id*) and reports only issues still visible in the current diff, so a resolved finding is not re-raised and an approving leg does not flip on a subjective point. (State is persisted only for runs that pass `--session`, so the first run must already carry the id for the first re-review to be incremental.) Repeat until `approve`. End the session with `wux-review --session <id> --end-session` (this also clears the persisted prior-round state).
+- **`block`** (either reviewer raised a must-fix): apply the must-fix items — *you* own the fix; `wux-review` never edits code — then re-review with the **same** stable `--session <id>` you used on the first run. After pushing, pass the pushed commit as `--expect-head <sha>`. wux-review waits for that SHA before fetching the diff and refuses an observed mismatch. If the head changes and returns to the same SHA during the fetch, the probes cannot detect it. Each re-review is context-aware — the leg is fed its own prior-round findings (persisted from the previous run *under that id*) and reports only issues still visible in the current diff, so a resolved finding is not re-raised and an approving leg does not flip on a subjective point. (State is persisted only for runs that pass `--session`, so the first run must already carry the id for the first re-review to be incremental.) Repeat until `approve`. End the session with `wux-review --session <id> --end-session` (this also clears the persisted prior-round state).
 - **A persistent false-positive blocker** — a leg that re-raises the *same* wrong must-fix across rounds despite being wrong — is not a reason to give up or merge unreviewed. Falsify it with a runnable counter-repro (a `node -e` one-liner, a passing CI note), write those into a `--refutations <file>` (a JSON array of `{ reviewer, file, line, lens, finding, evidence }` matching the finding), and pass `--refutations <file>` on the next `--session` re-review. The finding is recorded in the session's refutation ledger and shown to the leg each round; if the leg re-raises it **without a new repro**, it is demoted to advisory and tagged `persistent-unproven` (demoted, never deleted — it stays visible), and the verdict unblocks. A blocker that *does* carry a valid repro is never demoted. This never auto-approves: a genuinely new must-fix still blocks.
 - **`approve`**: report it.
 
