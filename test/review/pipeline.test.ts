@@ -9,7 +9,7 @@ import type {
 import type { Backend } from "../../src/review/reviewers";
 import type { SessionStore } from "../../src/review/session-state";
 import type { SessionState } from "../../src/review/types";
-import type { Run } from "../../src/runtime/exec";
+import { run as execRun, type Run } from "../../src/runtime/exec";
 
 const report = (findings: unknown[]): string => "```json\n" + JSON.stringify({ findings }) + "\n```";
 
@@ -102,6 +102,7 @@ describe("runReview", () => {
     let capturedTarget: unknown;
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
+      if (cmd[1] === "check-ref-format") return execRun(cmd);
       if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
       }
@@ -141,6 +142,7 @@ describe("runReview", () => {
     }) as typeof process.stderr.write;
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
+      if (cmd[1] === "check-ref-format") return execRun(cmd);
       if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
       }
@@ -184,6 +186,7 @@ describe("runReview", () => {
     let localLookups = 0;
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
+      if (cmd[1] === "check-ref-format") return execRun(cmd);
       if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return {
           code: 0,
@@ -241,6 +244,7 @@ describe("runReview", () => {
     let capturedTarget: unknown;
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
+      if (cmd[1] === "check-ref-format") return execRun(cmd);
       if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
       }

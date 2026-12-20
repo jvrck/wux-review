@@ -1203,6 +1203,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           loadConfig: async () => ({}),
           run: async (cmd) => {
             const key = cmd.join(" ");
+            if (cmd[1] === "check-ref-format") return execRun(cmd);
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }
@@ -1243,6 +1244,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           loadConfig: async () => ({}),
           run: async (cmd) => {
             const key = cmd.join(" ");
+            if (cmd[1] === "check-ref-format") return execRun(cmd);
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }
@@ -1284,6 +1286,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         loadConfig: async () => ({}),
         run: async (cmd) => {
           const key = cmd.join(" ");
+          if (cmd[1] === "check-ref-format") return execRun(cmd);
           if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
             return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "release" }), stderr: "" };
           }
@@ -1320,6 +1323,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         loadConfig: async () => ({}),
         run: async (cmd) => {
           const key = cmd.join(" ");
+          if (cmd[1] === "check-ref-format") return execRun(cmd);
           if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
             return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
           }
@@ -1368,6 +1372,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           loadConfig: async () => ({}),
           run: async (cmd) => {
             const key = cmd.join(" ");
+            if (cmd[1] === "check-ref-format") return execRun(cmd);
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }
@@ -1414,6 +1419,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           loadConfig: async () => ({}),
           run: async (cmd) => {
             const key = cmd.join(" ");
+            if (cmd[1] === "check-ref-format") return execRun(cmd);
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }
@@ -1883,6 +1889,7 @@ esac
           loadConfig: async () => ({}),
           run: async (cmd) => {
             const key = cmd.join(" ");
+            if (cmd[1] === "check-ref-format") return execRun(cmd);
             if (key === "gh pr view 42 --json isCrossRepository,headRefName") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature" }), stderr: "" };
             }

@@ -377,6 +377,12 @@ export async function runReview(input: ReviewInput, deps: ReviewDeps = {}): Prom
   }
 }
 
+async function validBranchName(name: string, run: Run): Promise<boolean> {
+  if (!name || /[\x00-\x20\x7f]/.test(name)) return false;
+  const checked = await run(["git", "check-ref-format", "--branch", name]);
+  return checked.code === 0 && checked.stdout === name + "\n";
+}
+
 async function resolveExpectedHead(pr: number, explicit: string | undefined, run: Run): Promise<string | undefined> {
   if (explicit !== undefined) {
     if (!isObjectId(explicit)) {
@@ -404,8 +410,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
   if (
     typeof prHead.isCrossRepository !== "boolean"
     || typeof prHead.headRefName !== "string"
-    || prHead.headRefName === ""
-    || /[\x00-\x20\x7f]/.test(prHead.headRefName)
+    || !(await validBranchName(prHead.headRefName, run))
   ) {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
@@ -453,7 +458,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     }
     // Unpin only when HEAD is provably on another branch or detached; anything else fails closed.
     const onOtherBranch = localBranch.startsWith("refs/heads/") && localBranch.length > "refs/heads/".length;
-    if (!onOtherBranch && localBranch !== "HEAD") {
+    if (localBranch !== "HEAD" && (!onOtherBranch || !(await validBranchName(localBranch.slice("refs/heads/".length), run)))) {
       throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
     }
   }
