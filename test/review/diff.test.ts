@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { getDiff } from "../../src/review/diff";
 import type { Run, RunResult } from "../../src/runtime/exec";
 
@@ -213,6 +213,47 @@ describe("getDiff", () => {
     await expect(getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 0 } as never, run))
       .rejects.toThrow(`PR #42 head is ${PR_REFS.headRefOid}, expected ${EXPECTED_HEAD}; push may not have landed`);
     expect(diffRead).toBe(false);
+  });
+
+  test("a stalled head lookup is killed within the remaining wait budget", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wuxr-head-wait-"));
+    const previousPath = process.env.PATH;
+    try {
+      const gh = join(dir, "gh");
+      writeFileSync(gh, `#!/bin/sh
+pidfile="\${0%/*}/lookup.pid"
+if [ -f "$pidfile" ]; then
+  echo $$ > "$pidfile"
+  exec sleep 2
+fi
+echo $$ > "$pidfile"
+echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
+`, { mode: 0o755 });
+      process.env.PATH = `${dir}${delimiter}${previousPath}`;
+      const start = performance.now();
+      await expect(getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 600 }))
+        .rejects.toThrow(/PR #42.*timed out.*expected head/);
+      expect(performance.now() - start).toBeLessThan(820);
+      const pid = Number(readFileSync(join(dir, "lookup.pid"), "utf8").trim());
+      expect(pid).toBeGreaterThan(0);
+      expect(() => process.kill(pid, 0)).toThrow(/ESRCH|no such process/i);
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a head returned after the wait deadline never starts a diff", async () => {
+    let now = 0;
+    const run: Run = async (cmd) => {
+      if (cmd[2] !== "view") throw new Error("diff started after deadline");
+      now += 101;
+      return ok(JSON.stringify({ headRefOid: EXPECTED_HEAD }));
+    };
+    await expect(getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 100 }, run, {
+      now: () => now, sleep: async (ms) => { now += ms; },
+    })).rejects.toThrow(/PR #42.*timed out.*expected head/);
   });
 
   test("uses an injected clock while waiting for a late expected PR head", async () => {
