@@ -595,7 +595,7 @@ echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
       files: ["x.ts"],
       head: PR_REFS.headRefOid,
     });
-    const traversal = calls.filter((command) => command[0] === "git" && command[1] === "--no-lazy-fetch");
+    const traversal = calls.filter((command) => command[0] === "git" && command[1] !== "config" && command[1] !== "--version");
     expect(traversal.every((command) => command[0] === "git" && command[1] === "--no-lazy-fetch")).toBe(true);
     expect(traversal.map((command) => command.join(" ")).sort()).toEqual([
       ["git", "--no-lazy-fetch", "cat-file", "-e", `${PR_REFS.baseRefOid}^{commit}`],
