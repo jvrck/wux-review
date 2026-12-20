@@ -224,7 +224,9 @@ describe("getDiff", () => {
 pidfile="\${0%/*}/lookup.pid"
 if [ -f "$pidfile" ]; then
   echo $$ > "$pidfile"
-  exec sleep 2
+  sleep 2 &
+  wait
+  exit 0
 fi
 echo $$ > "$pidfile"
 echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
