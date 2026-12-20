@@ -417,6 +417,9 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     if (localBranch === "") {
       throw new WuxReviewError(`PR #${pr}: could not read local branch: empty output`);
     }
+    if (/[\x00-\x1f\x7f]/.test(localBranch)) {
+      throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
+    }
     const prBranchRef = `refs/heads/${prHead.headRefName}`;
     if (localBranch === prBranchRef) {
       // Read the PR branch ref itself, not HEAD, so a checkout switch between lookups cannot pin another branch's commit.
