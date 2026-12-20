@@ -11,6 +11,12 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+### Fixed
+
+- Review commands, `check`, and `mcp` refuse non-git directories. They now
+  report Git’s diagnostic for dubious ownership and broken linked worktrees,
+  and exit before loading repository data if `GIT_DIR` or `GIT_WORK_TREE` is set.
+
 ## 2026.12.14
 
 ### Fixed

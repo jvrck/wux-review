@@ -107,14 +107,14 @@ export async function loadConfig(dir?: string): Promise<WuxReviewConfig> {
 }
 
 export async function repoRoot(): Promise<string | undefined> {
-  // Checkout discovery must describe the cwd itself, rather than a repository
-  // selected by a caller's ambient Git environment.
+  // Later Git commands inherit this environment. Refuse a redirected checkout
+  // before loading config or resolving a diff against a different repository.
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE"]) {
+    if (process.env[key] !== undefined) {
+      throw new WuxReviewError(`unset ${key} and run from inside the intended git checkout`);
+    }
+  }
   const environment = { ...process.env };
-  delete environment.GIT_DIR;
-  delete environment.GIT_WORK_TREE;
-  delete environment.GIT_COMMON_DIR;
-  delete environment.GIT_INDEX_FILE;
-  delete environment.GIT_NAMESPACE;
   environment.LC_ALL = "C";
   delete environment.LANGUAGE;
   const proc = Bun.spawn(["git", "rev-parse", "--show-toplevel"], {
@@ -124,8 +124,8 @@ export async function repoRoot(): Promise<string | undefined> {
   });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) {
-    if (/not a git repository/i.test(err)) return undefined;
-    throw new WuxReviewError(err.trim() || "git rev-parse --show-toplevel failed");
+    if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/m.test(err)) return undefined;
+    throw new WuxReviewError(err.replace(/\n$/, "") || "git rev-parse --show-toplevel failed");
   }
   const reportedRoot = out.replace(/\n$/, "");
   if (reportedRoot === "") return undefined;

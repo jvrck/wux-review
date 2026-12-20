@@ -17,8 +17,13 @@ Except for `--help`, `--version`, a bare `--end-session`, `reconcile`, and
 `skills show`, run
 `wux-review` from inside a git checkout. It otherwise exits with `not a git
 checkout: <cwd>` before starting either reviewer.
-From a bare repository or inside `.git/`, Git's own work-tree diagnostic is
-passed through instead.
+Git reports its own diagnostic for other discovery failures, including bare
+repositories, invocations inside `.git/`, dubious ownership, and broken
+linked worktrees.
+
+Commands that require a checkout exit with status 1 if `GIT_DIR` or
+`GIT_WORK_TREE` is set. Unset both variables and run the command from the
+intended checkout. Git honours `GIT_CEILING_DIRECTORIES` during discovery.
 
 ## `check`
 `wux-review check` runs the repo's deterministic build/test gate and exits with

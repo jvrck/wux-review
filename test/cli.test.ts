@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { type CliDeps, parseReviewArgs, runCli } from "../src/cli";
 import { DEFAULT_LENSES } from "../src/review/lenses";
 import { EndSessionFailure } from "../src/review/session";
@@ -430,12 +430,13 @@ describe("review pipeline (in-process, injected reviewers)", () => {
 
   test("the checkout guard preserves the missing linked-worktree diagnostic", () => {
     const repo = gitRepo();
-    const worktree = mkdtempSync(join(tmpdir(), "wuxr-worktree-"));
+    const worktree = mkdtempSync(join(tmpdir(), "wuxr-not a git repository-"));
     try {
       const added = Bun.spawnSync(["git", "worktree", "add", "--detach", worktree], { cwd: repo });
       expect(added.exitCode).toBe(0);
-      rmSync(join(repo, ".git", "worktrees", basename(worktree)), { recursive: true });
-      expectGitDiscoveryError(worktree, "fatal: not a git repository: ");
+      rmSync(join(repo, ".git", "worktrees"), { recursive: true });
+      // Git versions differ in whether they name the gitfile or its target.
+      expectGitDiscoveryError(worktree, "repository: ");
     } finally {
       rmSync(worktree, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
@@ -717,6 +718,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         { GIT_DIR: gitDir },
         { GIT_WORK_TREE: other },
         { GIT_DIR: gitDir, GIT_WORK_TREE: other },
+        { GIT_DIR: "" },
+        { GIT_WORK_TREE: "" },
       ];
       for (const overrides of cases) {
         const result = await run(["check"], overrides, repo);
