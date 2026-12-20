@@ -384,7 +384,9 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     }
     return normalizeObjectId(explicit);
   }
-  const view = await run(["gh", "pr", "view", String(pr), "--json", "isCrossRepository,headRefName"]);
+  const repoOverride = Boolean(process.env.GH_REPO);
+  const fields = repoOverride ? "isCrossRepository,headRefName,url" : "isCrossRepository,headRefName";
+  const view = await run(["gh", "pr", "view", String(pr), "--json", fields]);
   if (view.code !== 0) {
     const detail = view.stderr.trim() || `gh pr view exited with status ${view.code}`;
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: ${detail}`);
@@ -398,7 +400,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
   if (parsedHead === null || typeof parsedHead !== "object" || Array.isArray(parsedHead)) {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
-  const prHead = parsedHead as { isCrossRepository?: unknown; headRefName?: unknown };
+  const prHead = parsedHead as { isCrossRepository?: unknown; headRefName?: unknown; url?: unknown };
   if (
     typeof prHead.isCrossRepository !== "boolean"
     || typeof prHead.headRefName !== "string"
@@ -406,7 +408,21 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
   ) {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
-  if (!prHead.isCrossRepository) {
+  let sameRepository = !prHead.isCrossRepository;
+  if (sameRepository && repoOverride) {
+    // For a non-fork PR, its canonical URL identifies the head repository too.
+    // Resolve the checkout independently of the override, including the host.
+    if (typeof prHead.url !== "string" || !prHead.url) {
+      throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: missing pull request URL`);
+    }
+    const checkout = await run(["env", "-u", "GH_REPO", "gh", "repo", "view", "--json", "url", "--jq", ".url"]);
+    const url = checkout.stdout.trim();
+    if (checkout.code !== 0 || !url) {
+      throw new WuxReviewError(`PR #${pr}: could not resolve checkout repository: ${checkout.stderr.trim() || "missing repository URL"}`);
+    }
+    sameRepository = prHead.url === `${url}/pull/${pr}`;
+  }
+  if (sameRepository) {
     const branch = await run(["git", "rev-parse", "--symbolic-full-name", "HEAD"]);
     if (branch.code !== 0) {
       const detail = branch.stderr.trim() || `git rev-parse --symbolic-full-name HEAD exited with status ${branch.code}`;
