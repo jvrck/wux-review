@@ -1628,6 +1628,24 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
+  test.each(["\r\n", "\n\n"])("branch output with a malformed line ending %j fails before diff", async (ending) => {
+    const dir = gitRepo();
+    const run = sameRepoPrRun("feature");
+    try {
+      const result = await callCli(["--pr", "42"], dir, {
+        run: (cmd) => cmd.includes("--symbolic-full-name")
+          ? Promise.resolve({ code: 0, stdout: `refs/heads/feature${ending}`, stderr: "" })
+          : run(cmd),
+        getDiff: async () => { throw new Error("diff requested after malformed branch output"); },
+      });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("could not read local branch: unexpected output");
+      expect(result.stderr).not.toContain("no expected head");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("any branch lookup output other than refs/heads/<name> or HEAD exits 1 before review", async () => {
     const dir = gitRepo();
     const cases = [
