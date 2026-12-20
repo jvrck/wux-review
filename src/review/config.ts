@@ -109,7 +109,13 @@ export async function loadConfig(dir?: string): Promise<WuxReviewConfig> {
 export async function repoRoot(): Promise<string | undefined> {
   // Later Git commands inherit this environment. Refuse a redirected checkout
   // before loading config or resolving a diff against a different repository.
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE"]) {
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  ]) {
     if (process.env[key] !== undefined) {
       throw new WuxReviewError(`unset ${key} and run from inside the intended git checkout`);
     }
@@ -124,8 +130,12 @@ export async function repoRoot(): Promise<string | undefined> {
   });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) {
-    if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/m.test(err)) return undefined;
-    throw new WuxReviewError(err.replace(/\n$/, "") || "git rev-parse --show-toplevel failed");
+    const message = err.replace(/\n$/, "");
+    if (
+      message === "fatal: not a git repository (or any of the parent directories): .git" ||
+      /^fatal: not a git repository \(or any parent up to mount point [^\n]+\)\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.$/.test(message)
+    ) return undefined;
+    throw new WuxReviewError(message || "git rev-parse --show-toplevel failed");
   }
   const reportedRoot = out.replace(/\n$/, "");
   if (reportedRoot === "") return undefined;

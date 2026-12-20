@@ -14,16 +14,18 @@ wux-review --help | --version
 ```
 
 Except for `--help`, `--version`, a bare `--end-session`, `reconcile`, and
-`skills show`, run
-`wux-review` from inside a git checkout. It otherwise exits with `not a git
-checkout: <cwd>` before starting either reviewer.
-Git reports its own diagnostic for other discovery failures, including bare
+`skills show`, run `wux-review` from inside a git checkout. When Git reports
+only that it found no repository, including at a filesystem boundary, the
+command exits with `not a git checkout: <cwd>` before starting either reviewer.
+Other discovery errors retain Git's complete diagnostic, including those for bare
 repositories, invocations inside `.git/`, dubious ownership, and broken
 linked worktrees.
 
-Commands that require a checkout exit with status 1 if `GIT_DIR` or
-`GIT_WORK_TREE` is set. Unset both variables and run the command from the
-intended checkout. Git honours `GIT_CEILING_DIRECTORIES` during discovery.
+Commands that require a checkout exit with status 1 if any of `GIT_DIR`,
+`GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, or
+`GIT_ALTERNATE_OBJECT_DIRECTORIES` is set. Unset these variables and run
+from the intended checkout. `GIT_INDEX_FILE` is allowed, including the index
+set by a pre-commit hook. Git honours `GIT_CEILING_DIRECTORIES` during discovery.
 
 ## `check`
 `wux-review check` runs the repo's deterministic build/test gate and exits with

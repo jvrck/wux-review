@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -8,6 +8,24 @@ import { EndSessionFailure } from "../src/review/session";
 import type { Finding, ReviewerName, ReviewResult } from "../src/review/types";
 
 const ENTRY = new URL("../src/index.ts", import.meta.url).pathname;
+
+// Each fixture owns its repository and index, including when the suite is
+// launched by a Git hook. Apply intentional overrides only inside the test.
+const ambientGitEnv: Record<string, string> = {};
+beforeAll(() => {
+  for (const key of [
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE",
+    ...Object.keys(process.env).filter((key) => key.startsWith("GIT_TRACE")),
+  ]) {
+    const value = process.env[key];
+    if (value !== undefined) {
+      ambientGitEnv[key] = value;
+      delete process.env[key];
+    }
+  }
+});
+afterAll(() => { Object.assign(process.env, ambientGitEnv); });
 
 // Drive runCli in-process with injected reviewers (no live model), capturing
 // stdout/stderr and running against a temp repo for diff/config resolution.
@@ -133,23 +151,22 @@ async function run(args: string[], env?: Record<string, string>, cwd?: string): 
   return { code, stdout, stderr };
 }
 
-// Compare the CLI with the installed Git. Traces include process-specific
-// timestamps, and the reference diagnostic must be in the CLI's C locale.
-function expectGitDiscoveryError(cwd: string, diagnostic: string, overrides: Record<string, string> = {}): void {
-  const env = { ...process.env, ...overrides };
-  for (const key of Object.keys(env)) {
-    if (key.startsWith("GIT_TRACE")) delete env[key];
-  }
-  const referenceEnv: NodeJS.ProcessEnv = { ...env, LC_ALL: "C" };
+function gitDiscoveryError(cwd: string, overrides: Record<string, string> = {}): string {
+  const referenceEnv: NodeJS.ProcessEnv = { ...process.env, ...overrides, LC_ALL: "C" };
   delete referenceEnv.LANGUAGE;
   const git = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd, env: referenceEnv });
   expect(git.exitCode).not.toBe(0);
-  expect(git.stderr.toString()).toContain(diagnostic);
+  return git.stderr.toString();
+}
 
+function expectGitDiscoveryError(cwd: string, diagnostic: string, overrides: Record<string, string> = {}): void {
+  const message = gitDiscoveryError(cwd, overrides);
+  expect(message).toContain(diagnostic);
   // A trailing argument prevents MCP startup even if the guard accepts the cwd.
+  const env = { ...process.env, ...overrides };
   const cli = Bun.spawnSync(["bun", ENTRY, "mcp", "unexpected"], { cwd, env });
   expect(cli.exitCode).toBe(1);
-  expect(cli.stderr.toString()).toBe(`wux-review: ${git.stderr.toString()}`);
+  expect(cli.stderr.toString()).toBe(`wux-review: ${message}`);
 }
 
 async function withFailingGit<T>(message: string, fn: () => Promise<T>): Promise<T> {
@@ -421,10 +438,21 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const bare = mkdtempSync(join(tmpdir(), "wuxr-bare-"));
     const initialized = Bun.spawnSync(["git", "init", "--bare", "-q"], { cwd: bare });
     expect(initialized.exitCode).toBe(0);
+    let reviewerCalls = 0;
     try {
       for (const cwd of [bare, realpathSync(join(repo, ".git"))]) {
-        expectGitDiscoveryError(cwd, "must be run in a work tree");
+        const diagnostic = gitDiscoveryError(cwd);
+        expect(diagnostic).toContain("must be run in a work tree");
+        const result = await callCli(["HEAD~1"], cwd, {
+          runReviewers: async () => {
+            reviewerCalls++;
+            throw new Error("reviewers must not start without a work tree");
+          },
+        });
+        expect(result.code).toBe(1);
+        expect(result.stderr).toBe(`wux-review: ${diagnostic}`);
       }
+      expect(reviewerCalls).toBe(0);
     } finally {
       rmSync(bare, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
@@ -732,7 +760,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         GIT_WORK_TREE: ancestor,
       }, cwd);
       expect(result.code).toBe(1);
-      expect(result.stderr).toContain("GIT_DIR");
+      expect(result.stderr).toBe("wux-review: unset GIT_DIR and run from inside the intended git checkout\n");
     } finally {
       rmSync(ancestor, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
@@ -803,6 +831,18 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       }
     });
   }
+
+  test("check accepts the checkout's pre-commit index", async () => {
+    const repo = gitRepo();
+    try {
+      writeFileSync(join(repo, ".wux-review.yml"), "check: git ls-files\n");
+      const result = await run(["check"], { GIT_INDEX_FILE: join(repo, ".git", "index") }, repo);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe("a.txt\n");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
 
   test("the checkout guard accepts a linked worktree", async () => {
     const repo = gitRepo();
