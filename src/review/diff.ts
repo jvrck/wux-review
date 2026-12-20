@@ -1,23 +1,16 @@
 import { WuxReviewError } from "../runtime/errors";
 import { run as defaultRun, type Run, type RunResult } from "../runtime/exec";
+import { defaultClock, HeadWait, type DiffClock } from "./head-wait";
 import { isObjectId, normalizeObjectId } from "./object-id";
 import type { Target } from "./target";
+
+export type { DiffClock } from "./head-wait";
 
 export interface ReviewDiff {
   diff: string;
   files: string[];
   head?: string;
 }
-
-export interface DiffClock {
-  now: () => number;
-  sleep: (ms: number) => Promise<void>;
-}
-
-const defaultClock: DiffClock = {
-  now: () => performance.now(),
-  sleep: Bun.sleep,
-};
 
 // Fetch the unified diff + changed-file list for a resolved target. `run` is
 // injectable so the git/gh boundary can be mocked in tests.
@@ -35,6 +28,7 @@ export async function getDiff(
   target: Target,
   run: Run = defaultRun,
   clock: DiffClock = defaultClock,
+  headWait?: HeadWait,
 ): Promise<ReviewDiff> {
   switch (target.kind) {
     case "pr": {
@@ -42,7 +36,8 @@ export async function getDiff(
         ? undefined
         : normalizeObjectId(target.expectedHead);
       if (pinnedHead !== undefined) {
-        await waitForExpectedHead(target.pr, pinnedHead, target.headWaitMs ?? 60_000, run, clock);
+        const wait = headWait ?? new HeadWait(target.headWaitMs ?? 60_000, clock);
+        await waitForExpectedHead(target.pr, pinnedHead, wait, run, clock);
       }
       // `gh pr diff <n>` is the full base...head diff for the PR — the complete
       // cumulative change across every commit on the branch, so a re-review sees
@@ -114,35 +109,19 @@ async function fetchPrDiff(pr: number, expectedHead: string | undefined, run: Ru
 async function waitForExpectedHead(
   pr: number,
   expected: string,
-  waitMs: number,
+  wait: HeadWait,
   run: Run,
   clock: DiffClock,
 ): Promise<void> {
-  const deadline = clock.now() + waitMs;
-  // All probes share the same deadline, including time spent in earlier probes and sleeps.
-  const controller = new AbortController();
-  const timeout = () => new WuxReviewError(`PR #${pr} timed out checking for expected head ${expected}; push may not have landed`);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(timeout());
-    }, waitMs);
-  });
-  try {
-    for (;;) {
-      const actual = await Promise.race([readPrHead(pr, run, controller.signal), expired]);
-      const remaining = deadline - clock.now();
-      if (actual === expected) {
-        if (remaining < 0) throw timeout();
-        return;
-      }
-      if (remaining <= 0) throw headMismatch(pr, actual, expected);
-      await clock.sleep(Math.min(250, remaining));
-      if (clock.now() >= deadline || controller.signal.aborted) throw headMismatch(pr, actual, expected);
-    }
-  } finally {
-    clearTimeout(timer);
+  let actual: string | undefined;
+  const timeout = () => actual === undefined
+    ? new WuxReviewError(`PR #${pr} timed out checking for expected head ${expected}; push may not have landed`)
+    : headMismatch(pr, actual, expected);
+  for (;;) {
+    actual = await wait.bounded((signal) => readPrHead(pr, run, signal), timeout);
+    if (actual === expected) return;
+    if (wait.waitMs === 0) throw timeout();
+    await wait.bounded((signal) => clock.sleep(Math.min(250, wait.remaining()), signal), timeout);
   }
 }
 

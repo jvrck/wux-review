@@ -6,13 +6,14 @@ export interface RunResult {
   stderr: string;
 }
 
-export type Run = (cmd: string[], stdin?: string, signal?: AbortSignal) => Promise<RunResult>;
+export type Run = (cmd: string[], stdin?: string, signal?: AbortSignal, cwd?: string) => Promise<RunResult>;
 
-export const run: Run = async (cmd, stdin, signal): Promise<RunResult> => {
+export const run: Run = async (cmd, stdin, signal, cwd): Promise<RunResult> => {
   const ownGroup = signal !== undefined && process.platform !== "win32";
   const proc = Bun.spawn(cmd, {
     // Bun otherwise spawns with the startup environment, losing in-process Git overrides.
     env: { ...process.env },
+    cwd,
     detached: ownGroup,
     signal,
     killSignal: signal ? "SIGKILL" : undefined,
@@ -21,12 +22,13 @@ export const run: Run = async (cmd, stdin, signal): Promise<RunResult> => {
     stderr: "pipe",
   });
   // A helper can keep the probe's pipes open after gh exits. At the deadline
-  // stop the whole process group created for this invocation.
+  // stop the whole process group created for this invocation. Detached probes
+  // receive Ctrl-C through the review abort signal.
   const stopGroup = () => {
     try {
       process.kill(-proc.pid, "SIGKILL");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    } catch {
+      // Group cleanup is best effort. Preserve the caller's timeout or interrupt.
     }
   };
   if (ownGroup) signal.addEventListener("abort", stopGroup, { once: true });

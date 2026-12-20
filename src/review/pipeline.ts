@@ -3,6 +3,7 @@ import { run as defaultRun, type Run } from "../runtime/exec";
 import { loadConfig as defaultLoadConfig } from "./config";
 import { consolidate, findingKey, type VerdictEnvelope } from "./consolidate";
 import { getDiff as defaultGetDiff, type ReviewDiff } from "./diff";
+import { HeadWait } from "./head-wait";
 import { resolveLenses, type Lens } from "./lenses";
 import { isObjectId, normalizeObjectId } from "./object-id";
 import {
@@ -85,22 +86,13 @@ export async function runReview(input: ReviewInput, deps: ReviewDeps = {}): Prom
   const loadConfig = deps.loadConfig ?? defaultLoadConfig;
   const config = await loadConfig();
   const lenses = resolveLenses({ cliLenses: input.lenses, config });
-  const skipInjectedDiffLookup = input.expectedHead === undefined
-    && deps.getDiff !== undefined
-    && deps.run === undefined;
-  const expectedHead = input.pr === undefined || skipInjectedDiffLookup
-    ? input.expectedHead
-    : await resolveExpectedHead(input.pr, input.expectedHead, deps.run ?? defaultRun);
-  const target = resolveTarget({ ref: input.ref, pr: input.pr, expectedHead });
-  if (target.kind === "pr") target.headWaitMs = config.prHeadWaitMs;
-  const getDiff = deps.getDiff ?? defaultGetDiff;
   // The diff is the FULL cumulative base...head change for the target, computed
   // identically regardless of session state (#94): a `--session` re-review is fed
   // the same full diff as the first review — never just the commits since the last
   // round — so it can never false-flag earlier-commit content (e.g. tests) as
   // missing. Prior findings (loaded below) ride along the prompt as context only;
   // they do not scope this diff.
-  const { diff, head } = await getDiff(target);
+  const { diff, head } = await acquireReviewDiff(input, deps, config.prHeadWaitMs);
   throwIfObservableReviewAborted(input);
 
   // An explicit session id (CLI `--session`, MCP `session`) means session mode:
@@ -375,6 +367,33 @@ export async function runReview(input: ReviewInput, deps: ReviewDeps = {}): Prom
   } finally {
     await releaseObservableLock?.();
   }
+}
+
+async function acquireReviewDiff(input: ReviewInput, deps: ReviewDeps, waitMs?: number): Promise<ReviewDiff> {
+  if (input.pr === undefined) {
+    return (deps.getDiff ?? defaultGetDiff)(resolveTarget(input));
+  }
+  const pr = input.pr;
+  const run = deps.run ?? defaultRun;
+  const wait = new HeadWait(waitMs ?? 60_000, undefined, input.signal);
+  const discovery: Run = (cmd, stdin) => wait.bounded(
+    (signal) => run(cmd, stdin, signal, input.cwd),
+    () => new WuxReviewError(`PR #${pr} timed out discovering the expected head`),
+  );
+  const skipInjectedDiffLookup = input.expectedHead === undefined
+    && deps.getDiff !== undefined
+    && deps.run === undefined;
+  const expectedHead = skipInjectedDiffLookup ? undefined : await resolveExpectedHead(pr, input.expectedHead, discovery);
+  const target: Target = { kind: "pr", pr, expectedHead, headWaitMs: waitMs };
+  throwIfObservableReviewAborted(input, "during PR head acquisition");
+  if (deps.getDiff) return deps.getDiff(target);
+  const acquire: Run = async (cmd, stdin, probeSignal) => {
+    throwIfObservableReviewAborted(input, "during PR diff acquisition");
+    const result = await run(cmd, stdin, probeSignal ?? input.signal, input.cwd);
+    throwIfObservableReviewAborted(input, "during PR diff acquisition");
+    return result;
+  };
+  return defaultGetDiff(target, acquire, undefined, wait);
 }
 
 async function validBranchName(name: string, run: Run): Promise<boolean> {
