@@ -434,7 +434,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     if (localBranch === "") {
       throw new WuxReviewError(`PR #${pr}: could not read local branch: empty output`);
     }
-    if (/[\x00-\x1f\x7f]/.test(localBranch)) {
+    if (/\p{Cc}/u.test(localBranch)) {
       throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
     }
     const prBranchRef = `refs/heads/${prHead.headRefName}`;
