@@ -6,10 +6,10 @@ export interface RunResult {
   stderr: string;
 }
 
-export type Run = (cmd: string[], stdin?: string, signal?: AbortSignal, cwd?: string) => Promise<RunResult>;
+export type Run = (cmd: string[], stdin?: string, signal?: AbortSignal, cwd?: string, mode?: "head-probe") => Promise<RunResult>;
 
-export const run: Run = async (cmd, stdin, signal, cwd): Promise<RunResult> => {
-  const ownGroup = signal !== undefined && process.platform !== "win32";
+export const run: Run = async (cmd, stdin, signal, cwd, mode): Promise<RunResult> => {
+  const ownGroup = mode === "head-probe" && signal !== undefined && process.platform !== "win32";
   const proc = Bun.spawn(cmd, {
     // Bun otherwise spawns with the startup environment, losing in-process Git overrides.
     env: { ...process.env },

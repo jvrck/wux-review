@@ -35,15 +35,18 @@ export async function getDiff(
       const pinnedHead = target.expectedHead === undefined
         ? undefined
         : normalizeObjectId(target.expectedHead);
+      const wait = headWait ?? new HeadWait(target.headWaitMs ?? 60_000, clock);
       if (pinnedHead !== undefined) {
-        const wait = headWait ?? new HeadWait(target.headWaitMs ?? 60_000, clock);
-        await waitForExpectedHead(target.pr, pinnedHead, wait, run, clock);
+        await waitForExpectedHead(target.pr, pinnedHead, wait, run, clock, target.expectedFromLocalHead);
       }
       // `gh pr diff <n>` is the full base...head diff for the PR — the complete
       // cumulative change across every commit on the branch, so a re-review sees
       // earlier-commit content (e.g. tests added in a prior commit) just like the
       // first review (#94).
-      const before = pinnedHead ?? await readPrHead(target.pr, run);
+      const before = pinnedHead ?? await wait.bounded(
+        (signal) => readPrHead(target.pr, run, signal),
+        () => new WuxReviewError(`PR #${target.pr} timed out reading the initial PR head`),
+      );
       const first = await fetchPrDiff(target.pr, pinnedHead, run);
       const after = await readPrHead(target.pr, run);
       if (first.head !== undefined && first.head !== before) {
@@ -112,11 +115,15 @@ async function waitForExpectedHead(
   wait: HeadWait,
   run: Run,
   clock: DiffClock,
+  fromLocalHead = false,
 ): Promise<void> {
   let actual: string | undefined;
+  const hint = fromLocalHead
+    ? "expected SHA is from local HEAD; the local branch may be behind the PR"
+    : "push may not have landed";
   const timeout = () => actual === undefined
-    ? new WuxReviewError(`PR #${pr} timed out checking for expected head ${expected}; push may not have landed`)
-    : headMismatch(pr, actual, expected);
+    ? new WuxReviewError(`PR #${pr} timed out checking for expected head ${expected}; ${hint}`)
+    : new WuxReviewError(`PR #${pr} head is ${actual}, expected ${expected}; ${hint}`);
   for (;;) {
     actual = await wait.bounded((signal) => readPrHead(pr, run, signal), timeout);
     if (actual === expected) return;
@@ -133,10 +140,6 @@ async function readPrHead(pr: number, run: Run, signal?: AbortSignal): Promise<s
     throw new WuxReviewError(`gh pr view ${pr}: missing valid head commit information`);
   }
   return normalizeObjectId((value as { headRefOid: string }).headRefOid);
-}
-
-function headMismatch(pr: number, actual: string, expected: string): WuxReviewError {
-  return new WuxReviewError(`PR #${pr} head is ${actual}, expected ${expected}; push may not have landed`);
 }
 
 function headMoved(pr: number, from: string, to: string): WuxReviewError {
@@ -440,8 +443,8 @@ async function noIndexDiff(run: Run, file: string): Promise<string> {
   return result.stdout;
 }
 
-async function capture(run: Run, cmd: string[], signal?: AbortSignal): Promise<string> {
-  const result = await run(cmd, undefined, signal);
+async function capture(run: Run, cmd: string[], probeSignal?: AbortSignal): Promise<string> {
+  const result = await run(cmd, undefined, probeSignal, undefined, probeSignal ? "head-probe" : undefined);
   if (result.code !== 0) {
     throw captureError(cmd, result.stderr, result.code);
   }

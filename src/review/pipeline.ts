@@ -377,7 +377,7 @@ async function acquireReviewDiff(input: ReviewInput, deps: ReviewDeps, waitMs?: 
   const run = deps.run ?? defaultRun;
   const wait = new HeadWait(waitMs ?? 60_000, undefined, input.signal);
   const discovery: Run = (cmd, stdin) => wait.bounded(
-    (signal) => run(cmd, stdin, signal, input.cwd),
+    (signal) => run(cmd, stdin, signal, input.cwd, "head-probe"),
     () => new WuxReviewError(`PR #${pr} timed out discovering the expected head`),
   );
   const skipInjectedDiffLookup = input.expectedHead === undefined
@@ -385,15 +385,26 @@ async function acquireReviewDiff(input: ReviewInput, deps: ReviewDeps, waitMs?: 
     && deps.run === undefined;
   const expectedHead = skipInjectedDiffLookup ? undefined : await resolveExpectedHead(pr, input.expectedHead, discovery);
   const target: Target = { kind: "pr", pr, expectedHead, headWaitMs: waitMs };
+  if (expectedHead !== undefined && input.expectedHead === undefined) target.expectedFromLocalHead = true;
   throwIfObservableReviewAborted(input, "during PR head acquisition");
-  if (deps.getDiff) return deps.getDiff(target);
-  const acquire: Run = async (cmd, stdin, probeSignal) => {
+  const acquire: Run = async (cmd, stdin, probeSignal, _cwd, mode) => {
     throwIfObservableReviewAborted(input, "during PR diff acquisition");
-    const result = await run(cmd, stdin, probeSignal ?? input.signal, input.cwd);
+    const result = await run(cmd, stdin, probeSignal ?? input.signal, input.cwd, mode);
     throwIfObservableReviewAborted(input, "during PR diff acquisition");
     return result;
   };
-  return defaultGetDiff(target, acquire, undefined, wait);
+  const result = deps.getDiff ? await deps.getDiff(target) : await defaultGetDiff(target, acquire, undefined, wait);
+  if (expectedHead !== undefined) {
+    if (!isObjectId(result.head)) {
+      const detail = result.head === undefined ? "missing head" : "invalid head SHA";
+      throw new WuxReviewError(`PR #${pr} diff has a ${detail}, expected ${expectedHead}`);
+    }
+    if (normalizeObjectId(result.head) !== expectedHead) {
+      throw new WuxReviewError(`PR #${pr} diff returned head ${result.head}, expected ${expectedHead}`);
+    }
+    return { ...result, head: expectedHead };
+  }
+  return result;
 }
 
 async function validBranchName(name: string, run: Run): Promise<boolean> {
@@ -412,7 +423,7 @@ async function upstreamRepository(ref: string, run: Run): Promise<string | undef
   const remote = upstream.stdout.replace(/\n$/, "");
   if (!remote || remote === ".") return undefined;
   const result = await run(["git", "remote", "get-url", "--", remote]);
-  if (result.code !== 0) throw new WuxReviewError(`could not read upstream URL for ${ref}`);
+  if (result.code !== 0) return undefined;
   const url = result.stdout.replace(/\n$/, "");
   const match = /^(?:https?:\/\/|ssh:\/\/git@)([\w.-]+)\/([\w.-]+\/[\w.-]+)\/?$/i.exec(url)
     ?? /^git@([\w.-]+):([\w.-]+\/[\w.-]+)\/?$/i.exec(url);
@@ -466,7 +477,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
     if (localBranch === "") {
       throw new WuxReviewError(`PR #${pr}: could not read local branch: empty output`);
     }
-    if (/\p{Cc}/u.test(localBranch)) {
+    if (/[\x00-\x1f\x7f]/.test(localBranch)) {
       throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
     }
     const prBranchRef = `refs/heads/${prHead.headRefName}`;

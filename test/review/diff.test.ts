@@ -281,10 +281,10 @@ echo $$ > "$pidfile"
 echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
 `, { mode: 0o755 });
       const calls: string[] = [];
-      const run: Run = async (cmd, stdin, signal) => {
+      const run: Run = async (cmd, ...args) => {
         expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "headRefOid"]);
         calls.push("start");
-        const result = await execRun([gh, ...cmd.slice(1)], stdin, signal);
+        const result = await execRun([gh, ...cmd.slice(1)], ...args);
         calls.push(`exit ${result.code}: ${result.stdout}`);
         return result;
       };

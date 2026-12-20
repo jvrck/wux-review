@@ -3,7 +3,7 @@
 // layer is trivially testable.
 
 export type Target =
-  | { kind: "pr"; pr: number; expectedHead?: string; headWaitMs?: number }
+  | { kind: "pr"; pr: number; expectedHead?: string; expectedFromLocalHead?: boolean; headWaitMs?: number }
   | { kind: "range"; range: string }
   | { kind: "worktree" };
 

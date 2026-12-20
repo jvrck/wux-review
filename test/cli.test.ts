@@ -1309,7 +1309,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       });
       expect(result.code).toBe(0);
       expect(result.stderr).not.toContain("no expected head supplied");
-      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, headWaitMs: undefined });
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, expectedFromLocalHead: true, headWaitMs: undefined });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1445,7 +1445,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           },
         });
         expect(result.code).toBe(0);
-        expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, headWaitMs: undefined });
+        expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, expectedFromLocalHead: true, headWaitMs: undefined });
       }
       expect(reviewerCalls).toBe(2);
     } finally {
@@ -1736,7 +1736,7 @@ esac
           : execRun(cmd, ...args),
         getDiff: async (target) => {
           if (target.kind === "pr") pin = target.expectedHead;
-          return { diff: "diff\n", files: [] };
+          return { diff: "diff\n", files: [], head: sha };
         },
         runReviewers: fakeReviewers([], []),
       });
@@ -1775,7 +1775,7 @@ esac
       });
       expect(switched).toBe(true);
       expect(result.code).toBe(0);
-      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: featureHead, headWaitMs: undefined });
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: featureHead, expectedFromLocalHead: true, headWaitMs: undefined });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1861,7 +1861,7 @@ esac
       });
       expect(result.code).toBe(0);
       expect(result.stderr).not.toContain("no expected head supplied");
-      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: nbspHead, headWaitMs: undefined });
+      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: nbspHead, expectedFromLocalHead: true, headWaitMs: undefined });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

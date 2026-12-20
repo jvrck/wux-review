@@ -168,7 +168,7 @@ describe("runReview", () => {
         },
       );
 
-      expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: localHead, headWaitMs: 1234 });
+      expect(capturedTarget).toMatchObject({ kind: "pr", pr: 42, expectedHead: localHead, headWaitMs: 1234 });
       expect(result.head).toBe(localHead);
     } finally {
       if (previous === undefined) delete process.env.GH_REPO;
