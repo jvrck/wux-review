@@ -246,6 +246,17 @@ echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
     }
   });
 
+  test("a slow head provider cannot keep the wait open past the deadline", async () => {
+    const start = performance.now();
+    const run: Run = async () => {
+      await Bun.sleep(500);
+      return ok(JSON.stringify({ headRefOid: EXPECTED_HEAD }));
+    };
+    await expect(getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 50 }, run))
+      .rejects.toThrow(/PR #42.*timed out.*expected head/);
+    expect(performance.now() - start).toBeLessThan(300);
+  });
+
   test("a head returned after the wait deadline never starts a diff", async () => {
     let now = 0;
     const run: Run = async (cmd) => {
