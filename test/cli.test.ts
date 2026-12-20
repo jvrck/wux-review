@@ -1497,6 +1497,28 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
+  test("a deleted PR branch requires an exact ref read even when a tag has its full name", async () => {
+    const dir = gitRepo();
+    try {
+      repoGit(dir, "checkout", "-qb", "feature");
+      const result = await callCli(["--pr", "42"], dir, {
+        run: sameRepoPrRun("feature", (cmd, stdout) => {
+          if (cmd.includes("--symbolic-full-name") && stdout === "refs/heads/feature\n") {
+            repoGit(dir, "checkout", "-q", "main");
+            repoGit(dir, "branch", "-D", "feature");
+            repoGit(dir, "tag", "refs/heads/feature", "HEAD~1");
+          }
+        }),
+        getDiff: async () => { throw new Error("diff requested for a deleted branch"); },
+      });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("could not read local HEAD");
+      expect(result.stdout).toBe("");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a PR branch name ending in U+00A0 stays pinned to that branch, not a trimmed twin", async () => {
     const dir = gitRepo();
     const nbspBranch = "feature\u00a0";
