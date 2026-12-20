@@ -15,17 +15,17 @@ const ENTRY = new URL("../src/index.ts", import.meta.url).pathname;
 
 // Each fixture owns its repository and index, including when the suite is
 // launched by a Git hook. Apply intentional overrides only inside the test.
-const ambientGitEnv: Record<string, string> = {};
+const ambientRepoEnv: Record<string, string> = {};
 beforeAll(() => {
-  for (const key of [...REFUSED_GIT_VARIABLES, "GIT_INDEX_FILE"]) {
+  for (const key of [...REFUSED_GIT_VARIABLES, "GIT_INDEX_FILE", "GH_REPO", "GH_HOST", "GH_CONFIG_DIR"]) {
     const value = process.env[key];
     if (value !== undefined) {
-      ambientGitEnv[key] = value;
+      ambientRepoEnv[key] = value;
       delete process.env[key];
     }
   }
 });
-afterAll(() => { Object.assign(process.env, ambientGitEnv); });
+afterAll(() => { Object.assign(process.env, ambientRepoEnv); });
 
 // Drive runCli in-process with injected reviewers (no live model), capturing
 // stdout/stderr and running against a temp repo for diff/config resolution.

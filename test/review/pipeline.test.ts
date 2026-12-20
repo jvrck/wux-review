@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { runReview, type ReviewDeps } from "../../src/review/pipeline";
 import { getDiff } from "../../src/review/diff";
 import { reconcileReview } from "../../src/review/observable-recovery";
@@ -10,6 +10,15 @@ import type { Backend } from "../../src/review/reviewers";
 import type { SessionStore } from "../../src/review/session-state";
 import type { SessionState } from "../../src/review/types";
 import { run as execRun, type Run } from "../../src/runtime/exec";
+
+const ambientGhEnv: Record<string, string> = {};
+beforeAll(() => {
+  for (const key of ["GH_REPO", "GH_HOST", "GH_CONFIG_DIR"]) {
+    if (process.env[key] !== undefined) ambientGhEnv[key] = process.env[key]!;
+    delete process.env[key];
+  }
+});
+afterAll(() => { Object.assign(process.env, ambientGhEnv); });
 
 const report = (findings: unknown[]): string => "```json\n" + JSON.stringify({ findings }) + "\n```";
 
