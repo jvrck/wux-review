@@ -238,6 +238,12 @@ echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
       expect(performance.now() - start).toBeLessThan(820);
       const pid = Number(readFileSync(join(dir, "lookup.pid"), "utf8").trim());
       expect(pid).toBeGreaterThan(0);
+      // Killing is synchronous at the deadline; OS reaping can take another turn.
+      const reapDeadline = performance.now() + 200;
+      while (performance.now() < reapDeadline) {
+        try { process.kill(pid, 0); } catch { break; }
+        await Bun.sleep(5);
+      }
       expect(() => process.kill(pid, 0)).toThrow(/ESRCH|no such process/i);
     } finally {
       if (previousPath === undefined) delete process.env.PATH;

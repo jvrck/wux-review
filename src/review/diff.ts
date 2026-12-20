@@ -120,24 +120,29 @@ async function waitForExpectedHead(
 ): Promise<void> {
   const deadline = clock.now() + waitMs;
   // All probes share the same deadline, including time spent in earlier probes and sleeps.
-  const signal = AbortSignal.timeout(waitMs);
+  const controller = new AbortController();
   const timeout = () => new WuxReviewError(`PR #${pr} timed out checking for expected head ${expected}; push may not have landed`);
-  for (;;) {
-    let actual: string;
-    try {
-      actual = await readPrHead(pr, run, signal);
-    } catch (error) {
-      if (signal.aborted) throw timeout();
-      throw error;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(timeout());
+    }, waitMs);
+  });
+  try {
+    for (;;) {
+      const actual = await Promise.race([readPrHead(pr, run, controller.signal), expired]);
+      const remaining = deadline - clock.now();
+      if (actual === expected) {
+        if (remaining < 0) throw timeout();
+        return;
+      }
+      if (remaining <= 0) throw headMismatch(pr, actual, expected);
+      await clock.sleep(Math.min(250, remaining));
+      if (clock.now() >= deadline || controller.signal.aborted) throw headMismatch(pr, actual, expected);
     }
-    const remaining = deadline - clock.now();
-    if (actual === expected) {
-      if (signal.aborted || remaining < 0) throw timeout();
-      return;
-    }
-    if (remaining <= 0 || signal.aborted) throw headMismatch(pr, actual, expected);
-    await clock.sleep(Math.min(250, remaining));
-    if (clock.now() >= deadline || signal.aborted) throw headMismatch(pr, actual, expected);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
