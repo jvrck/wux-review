@@ -425,19 +425,27 @@ echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
     }
   });
 
-  test("an unpinned large-PR fallback rejects a diff from a different head than both probes", async () => {
-    const base = largePrFallbackRun(DIRECT_TOO_LARGE_RESPONSE);
-    const run: Run = async (cmd, stdin) => {
-      if (cmd.join(" ") === "gh pr view 42 --json headRefOid") {
-        return ok(JSON.stringify({ headRefOid: EXPECTED_HEAD }));
-      }
-      return base(cmd, stdin);
-    };
+  test.each([EXPECTED_HEAD, PR_REFS.headRefOid])(
+    "an unpinned oversized fetch reports a moved head and requests a re-run (final probe %s)",
+    async (finalHead) => {
+      const base = largePrFallbackRun(DIRECT_TOO_LARGE_RESPONSE);
+      const probes = [EXPECTED_HEAD, finalHead];
+      let diffReads = 0;
+      const run: Run = async (cmd, stdin) => {
+        if (cmd.join(" ") === "gh pr view 42 --json headRefOid") {
+          return ok(JSON.stringify({ headRefOid: probes.shift() }));
+        }
+        if (cmd.join(" ") === "gh pr diff 42") diffReads++;
+        return base(cmd, stdin);
+      };
 
-    await expect(getDiff({ kind: "pr", pr: 42 }, run)).rejects.toThrow(
-      `PR #42 head moved from ${EXPECTED_HEAD} to ${PR_REFS.headRefOid} during the review fetch; re-run the review`,
-    );
-  });
+      await expect(getDiff({ kind: "pr", pr: 42 }, run)).rejects.toThrow(
+        `PR #42 head moved from ${EXPECTED_HEAD} to ${PR_REFS.headRefOid} during the review fetch; re-run the review`,
+      );
+      expect(probes).toHaveLength(0);
+      expect(diffReads).toBe(1);
+    },
+  );
 
   test("an unpinned refetch rejects an oversized-fallback diff from a head other than the second probe", async () => {
     // Probes: A before the first fetch, B after it (so one refetch), B again at
