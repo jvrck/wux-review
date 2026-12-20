@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSy
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { type CliDeps, parseReviewArgs, runCli } from "../src/cli";
+import { REFUSED_GIT_VARIABLES } from "../src/review/config";
 import { getDiff } from "../src/review/diff";
 import { DEFAULT_LENSES } from "../src/review/lenses";
 import { EndSessionFailure } from "../src/review/session";
@@ -14,11 +15,7 @@ const ENTRY = new URL("../src/index.ts", import.meta.url).pathname;
 // launched by a Git hook. Apply intentional overrides only inside the test.
 const ambientGitEnv: Record<string, string> = {};
 beforeAll(() => {
-  for (const key of [
-    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE",
-    ...Object.keys(process.env).filter((key) => key.startsWith("GIT_TRACE")),
-  ]) {
+  for (const key of [...REFUSED_GIT_VARIABLES, "GIT_INDEX_FILE"]) {
     const value = process.env[key];
     if (value !== undefined) {
       ambientGitEnv[key] = value;
@@ -160,6 +157,9 @@ async function run(args: string[], env?: Record<string, string>, cwd?: string): 
 function gitDiscoveryError(cwd: string, overrides: Record<string, string> = {}): string {
   const referenceEnv: NodeJS.ProcessEnv = { ...process.env, ...overrides, LC_ALL: "C" };
   delete referenceEnv.LANGUAGE;
+  for (const key of Object.keys(referenceEnv)) {
+    if (key.startsWith("GIT_TRACE")) delete referenceEnv[key];
+  }
   const git = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd, env: referenceEnv });
   expect(git.exitCode).not.toBe(0);
   return git.stderr.toString();
@@ -413,7 +413,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
   });
 
   for (const location of ["newline ancestor", "unrelated directory"] as const) {
-    test(`the checkout guard validates a boundary diagnostic naming a ${location}`, async () => {
+    test(`the checkout guard validates a boundary diagnostic for ${location}`, async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "wuxr-boundary-")));
       try {
         const mount = join(root, "mount\npoint");

@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
 import { WuxReviewError } from "../runtime/errors";
 
@@ -106,16 +106,36 @@ export async function loadConfig(dir?: string): Promise<WuxReviewConfig> {
   return parseConfig(text);
 }
 
+export const REFUSED_GIT_VARIABLES = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+] as const;
+
+async function isMountBoundaryDiagnostic(message: string): Promise<boolean> {
+  const prefix = "fatal: not a git repository (or any parent up to mount point ";
+  const suffix = ")\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).";
+  if (!message.startsWith(prefix) || !message.endsWith(suffix)) return false;
+
+  // Git prints the path literally, including newlines. Compare it exactly
+  // with each physical ancestor so unrelated diagnostic text stays intact.
+  const mount = message.slice(prefix.length, -suffix.length);
+  let ancestor = await realpath(process.cwd()).catch(() => undefined);
+  while (ancestor !== undefined) {
+    if (ancestor === mount) return true;
+    const parent = dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+  }
+  return false;
+}
+
 export async function repoRoot(): Promise<string | undefined> {
   // Later Git commands inherit this environment. Refuse a redirected checkout
   // before loading config or resolving a diff against a different repository.
-  for (const key of [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  ]) {
+  for (const key of REFUSED_GIT_VARIABLES) {
     if (process.env[key] !== undefined) {
       throw new WuxReviewError(`unset ${key} and run from inside the intended git checkout`);
     }
@@ -123,6 +143,9 @@ export async function repoRoot(): Promise<string | undefined> {
   const environment = { ...process.env };
   environment.LC_ALL = "C";
   delete environment.LANGUAGE;
+  for (const key of Object.keys(environment)) {
+    if (key.startsWith("GIT_TRACE")) delete environment[key];
+  }
   const proc = Bun.spawn(["git", "rev-parse", "--show-toplevel"], {
     stdout: "pipe",
     stderr: "pipe",
@@ -133,7 +156,7 @@ export async function repoRoot(): Promise<string | undefined> {
     const message = err.replace(/\n$/, "");
     if (
       message === "fatal: not a git repository (or any of the parent directories): .git" ||
-      /^fatal: not a git repository \(or any parent up to mount point [^\n]+\)\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.$/.test(message)
+      await isMountBoundaryDiagnostic(message)
     ) return undefined;
     throw new WuxReviewError(message || "git rev-parse --show-toplevel failed");
   }
