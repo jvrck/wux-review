@@ -94,7 +94,7 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
 
 // A throwaway git repo with two commits, so ref/range/worktree resolution is
 // deterministic and independent of the CI checkout depth.
-function gitRepo(): string {
+function gitRepo(filename = "a.txt"): string {
   const dir = mkdtempSync(join(tmpdir(), "wuxr-"));
   const git = (...args: string[]) => {
     const p = Bun.spawnSync(["git", ...args], { cwd: dir });
@@ -105,9 +105,9 @@ function gitRepo(): string {
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.com");
   git("config", "user.name", "Test");
-  writeFileSync(join(dir, "a.txt"), "one\n");
+  writeFileSync(join(dir, filename), "one\n");
   git("add", "."); git("commit", "-qm", "first");
-  writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
+  writeFileSync(join(dir, filename), "one\ntwo\n");
   git("add", "."); git("commit", "-qm", "second");
   return dir;
 }
@@ -370,6 +370,25 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
+  test("the checkout guard maps Git's entire filesystem boundary diagnostic", async () => {
+    // Git setup.c, GIT_DIR_HIT_MOUNT_POINT. Use a real boundary where available
+    // and the upstream diagnostic on hosts without a separately mounted /dev.
+    const boundary = "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).";
+    const probe = Bun.spawnSync(["git", "-C", "/dev", "rev-parse", "--show-toplevel"], {
+      env: { ...process.env, LC_ALL: "C" },
+    });
+    if (probe.stderr.toString().includes(boundary)) {
+      const result = await run(["mcp", "unexpected"], {}, "/dev");
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe(`wux-review: not a git checkout: ${realpathSync("/dev")}\n`);
+    } else {
+      const message = `fatal: not a git repository (or any parent up to mount point /mnt/test)\n${boundary}`;
+      const result = await withFailingGit(message, () => callCli(["mcp", "unexpected"], process.cwd(), {}));
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe(`wux-review: not a git checkout: ${process.cwd()}\n`);
+    }
+  });
+
   test("git discovery is locale-stable and starts no reviewer", async () => {
     const dir = mkdtempSync(join(tmpdir(), "wuxr-no-git-locale-"));
     const cwd = realpathSync(dir);
@@ -415,6 +434,22 @@ describe("review pipeline (in-process, injected reviewers)", () => {
   test("the checkout guard preserves dubious ownership for a path containing not a git repository", () => {
     const original = gitRepo();
     const repo = `${original} not a git repository`;
+    renameSync(original, repo);
+    try {
+      expectGitDiscoveryError(repo, "detected dubious ownership", {
+        GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "safe.directory",
+        GIT_CONFIG_VALUE_0: "",
+      });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("the checkout guard preserves dubious ownership for a multiline repository path", () => {
+    const original = gitRepo();
+    const repo = `${original}\nfatal: not a git repository (or any of the parent directories): .git\nend`;
     renameSync(original, repo);
     try {
       expectGitDiscoveryError(repo, "detected dubious ownership", {
@@ -732,6 +767,39 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       rmSync(repo, { recursive: true, force: true });
     }
   });
+
+  test("check refuses an incomplete checkout with a foreign GIT_COMMON_DIR", async () => {
+    const incomplete = gitRepo();
+    const other = gitRepo("other.txt");
+    try {
+      renameSync(join(incomplete, ".git", "objects"), join(incomplete, "objects-aside"));
+      writeFileSync(join(incomplete, ".wux-review.yml"), "check: git diff --name-only HEAD~1 HEAD\n");
+      const result = await run(["check"], { GIT_COMMON_DIR: join(other, ".git") }, incomplete);
+      expect(result).toEqual({
+        code: 1,
+        stderr: "wux-review: unset GIT_COMMON_DIR and run from inside the intended git checkout\n",
+        stdout: "",
+      });
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+      rmSync(incomplete, { recursive: true, force: true });
+    }
+  });
+
+  for (const key of ["GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+    test(`the checkout guard refuses ${key} in a healthy checkout`, async () => {
+      const repo = gitRepo();
+      try {
+        const gitDir = join(repo, ".git");
+        const value = key === "GIT_COMMON_DIR" ? gitDir : join(gitDir, "objects");
+        const result = await run(["mcp", "unexpected"], { [key]: value }, repo);
+        expect(result.code).toBe(1);
+        expect(result.stderr).toBe(`wux-review: unset ${key} and run from inside the intended git checkout\n`);
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    });
+  }
 
   test("the checkout guard accepts a linked worktree", async () => {
     const repo = gitRepo();
