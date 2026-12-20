@@ -11,6 +11,18 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+### Fixed
+
+- Review commands, `check`, and `mcp` now pass through Git's diagnostics for
+  dubious ownership and broken linked worktrees. They refuse non-git directories
+  even when discovery stops at a filesystem boundary. If you run these commands
+  with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
+  or `GIT_ALTERNATE_OBJECT_DIRECTORIES` set, they now exit 1 and name the
+  variable to unset. This affects commands launched under `git --git-dir=…`
+  and any hook or exec step that exports a refused variable. Earlier versions
+  stripped some overrides during discovery and allowed the command to continue.
+  `GIT_INDEX_FILE` is allowed, including the index a pre-commit hook sets.
+
 ## 2026.12.14
 
 ### Fixed

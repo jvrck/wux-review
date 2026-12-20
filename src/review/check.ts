@@ -18,6 +18,8 @@ export type RunCommand = (command: string) => Promise<number>;
 
 const defaultRunCommand: RunCommand = async (command) => {
   const proc = Bun.spawn(["bash", "-c", command], {
+    // Bun otherwise spawns with the startup environment, losing in-process Git overrides.
+    env: { ...process.env },
     stdout: "inherit",
     stderr: "inherit",
     stdin: "inherit",
