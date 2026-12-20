@@ -23,19 +23,11 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   stripped some overrides during discovery and allowed the command to continue.
   `GIT_INDEX_FILE` is allowed, including the index a pre-commit hook sets.
 
-- **Pinned pull-request reviews.** A plain `--pr <n>` run from a checkout on a
-  same-repository PR's head branch now pins to local `HEAD` and waits for that
-  commit to reach GitHub, failing after the bounded wait if it never lands.
-  `--expect-head` overrides that default. Expected SHAs are normalized before
-  comparison, a mid-fetch head change can no longer replace an explicit or
-  local-branch expectation, and local HEAD is never inferred for a pull request
-  from a fork. A failed or malformed PR metadata lookup or local branch lookup
-  (including control characters after the single trailing newline is removed)
-  fails before diff acquisition or reviewer launch, as does a `HEAD`
-  attached to anything other than a branch (such as a tag), and an inferred
-  local HEAD must be a full commit SHA. Head identity is also verified through
-  symbolic branch resolution and oversized local-diff fallback. The reviewed
-  SHA is recorded in JSON, PR comments, and the posted-verdict output.
+- **Pinned pull-request reviews.** `--pr` defaults to local `HEAD` on a matching
+  branch whose upstream identifies the PR's repository. `--expect-head` supplies
+  an explicit SHA. The wait for that SHA includes discovery. A zero wait makes
+  one probe with a one-second total limit. JSON records the full head SHA, and
+  PR comments and the posted-verdict message show its short form.
 
 ## 2026.12.14
 
