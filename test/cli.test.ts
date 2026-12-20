@@ -1666,7 +1666,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
-  test.each(["\r\n", "\n\n"])("branch output with a malformed line ending %j fails before diff", async (ending) => {
+  test.each(["\r\n", "\n\n", "\u0085\n"])("branch output with a malformed line ending %j fails before diff", async (ending) => {
     const dir = gitRepo();
     const run = sameRepoPrRun("feature");
     try {
