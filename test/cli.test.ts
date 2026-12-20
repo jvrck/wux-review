@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { type CliDeps, parseReviewArgs, runCli } from "../src/cli";
 import { DEFAULT_LENSES } from "../src/review/lenses";
 import { EndSessionFailure } from "../src/review/session";
@@ -131,6 +131,25 @@ async function run(args: string[], env?: Record<string, string>, cwd?: string): 
     proc.exited,
   ]);
   return { code, stdout, stderr };
+}
+
+// Compare the CLI with the installed Git. Traces include process-specific
+// timestamps, and the reference diagnostic must be in the CLI's C locale.
+function expectGitDiscoveryError(cwd: string, diagnostic: string, overrides: Record<string, string> = {}): void {
+  const env = { ...process.env, ...overrides };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("GIT_TRACE")) delete env[key];
+  }
+  const referenceEnv: NodeJS.ProcessEnv = { ...env, LC_ALL: "C" };
+  delete referenceEnv.LANGUAGE;
+  const git = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd, env: referenceEnv });
+  expect(git.exitCode).not.toBe(0);
+  expect(git.stderr.toString()).toContain(diagnostic);
+
+  // A trailing argument prevents MCP startup even if the guard accepts the cwd.
+  const cli = Bun.spawnSync(["bun", ENTRY, "mcp", "unexpected"], { cwd, env });
+  expect(cli.exitCode).toBe(1);
+  expect(cli.stderr.toString()).toBe(`wux-review: ${git.stderr.toString()}`);
 }
 
 async function withFailingGit<T>(message: string, fn: () => Promise<T>): Promise<T> {
@@ -383,27 +402,42 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const bare = mkdtempSync(join(tmpdir(), "wuxr-bare-"));
     const initialized = Bun.spawnSync(["git", "init", "--bare", "-q"], { cwd: bare });
     expect(initialized.exitCode).toBe(0);
-    let reviewerCalls = 0;
     try {
       for (const cwd of [bare, realpathSync(join(repo, ".git"))]) {
-        const git = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd });
-        expect(git.exitCode).not.toBe(0);
-        const gitMessage = git.stderr.toString().trim();
-        expect(gitMessage).toContain("must be run in a work tree");
-
-        const result = await callCli(["HEAD~1"], cwd, {
-          runReviewers: async () => {
-            reviewerCalls += 1;
-            throw new Error("reviewers must not start without a work tree");
-          },
-        });
-        expect(result.code).toBe(1);
-        expect(result.stderr).toBe(`wux-review: ${gitMessage}\n`);
-        expect(result.stderr).not.toContain("not a git checkout");
+        expectGitDiscoveryError(cwd, "must be run in a work tree");
       }
-      expect(reviewerCalls).toBe(0);
     } finally {
       rmSync(bare, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("the checkout guard preserves dubious ownership for a path containing not a git repository", () => {
+    const original = gitRepo();
+    const repo = `${original} not a git repository`;
+    renameSync(original, repo);
+    try {
+      expectGitDiscoveryError(repo, "detected dubious ownership", {
+        GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "safe.directory",
+        GIT_CONFIG_VALUE_0: "",
+      });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("the checkout guard preserves the missing linked-worktree diagnostic", () => {
+    const repo = gitRepo();
+    const worktree = mkdtempSync(join(tmpdir(), "wuxr-worktree-"));
+    try {
+      const added = Bun.spawnSync(["git", "worktree", "add", "--detach", worktree], { cwd: repo });
+      expect(added.exitCode).toBe(0);
+      rmSync(join(repo, ".git", "worktrees", basename(worktree)), { recursive: true });
+      expectGitDiscoveryError(worktree, "fatal: not a git repository: ");
+    } finally {
+      rmSync(worktree, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }
   });
@@ -662,24 +696,36 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         GIT_WORK_TREE: ancestor,
       }, cwd);
       expect(result.code).toBe(1);
-      expect(result.stderr).toBe(`wux-review: not a git checkout: ${cwd}\n`);
+      expect(result.stderr).toContain("GIT_DIR");
     } finally {
       rmSync(ancestor, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }
   });
 
-  test("the checkout guard ignores Git environment selection inside a real checkout", async () => {
+  test("the checkout guard rejects overrides pointing to a second checkout before check runs", async () => {
     const repo = gitRepo();
+    const other = gitRepo();
     try {
-      const result = await run(["mcp", "unexpected"], {
-        GIT_DIR: join(repo, ".git"),
-        GIT_WORK_TREE: repo,
-      }, repo);
-      expect(result.code).toBe(1);
-      expect(result.stderr).toContain("mcp takes no arguments");
-      expect(result.stderr).not.toContain("not a git checkout");
+      // If discovery and the later Git command disagree, stdout exposes which
+      // checkout the check actually used. Either way the check must not run.
+      for (const dir of [repo, other]) {
+        writeFileSync(join(dir, ".wux-review.yml"), "check: git rev-parse --show-toplevel\n");
+      }
+      const gitDir = join(other, ".git");
+      const cases: Record<string, string>[] = [
+        { GIT_DIR: gitDir },
+        { GIT_WORK_TREE: other },
+        { GIT_DIR: gitDir, GIT_WORK_TREE: other },
+      ];
+      for (const overrides of cases) {
+        const result = await run(["check"], overrides, repo);
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain(Object.keys(overrides)[0]!);
+        expect(result.stdout).toBe("");
+      }
     } finally {
+      rmSync(other, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }
   });
