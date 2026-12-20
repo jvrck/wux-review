@@ -10,6 +10,7 @@ export type Run = (cmd: string[], stdin?: string) => Promise<RunResult>;
 
 export const run: Run = async (cmd: string[], stdin?: string): Promise<RunResult> => {
   const proc = Bun.spawn(cmd, {
+    env: { ...process.env },
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",

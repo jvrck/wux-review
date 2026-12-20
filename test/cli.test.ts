@@ -110,12 +110,17 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
   ...over,
 });
 
+// Bun can otherwise pass the environment from process startup to Git.
+function fixtureGit(cwd: string, ...args: string[]) {
+  return Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env } });
+}
+
 // A throwaway git repo with two commits, so ref/range/worktree resolution is
 // deterministic and independent of the CI checkout depth.
 function gitRepo(filename = "a.txt"): string {
   const dir = mkdtempSync(join(tmpdir(), "wuxr-"));
   const git = (...args: string[]) => {
-    const p = Bun.spawnSync(["git", ...args], { cwd: dir });
+    const p = fixtureGit(dir, ...args);
     if (p.exitCode !== 0) {
       throw new Error(`git ${args.join(" ")} failed: ${p.stderr.toString()}`);
     }
@@ -436,7 +441,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
   test("bare repositories and .git directories retain Git's work-tree diagnostic", async () => {
     const repo = gitRepo();
     const bare = mkdtempSync(join(tmpdir(), "wuxr-bare-"));
-    const initialized = Bun.spawnSync(["git", "init", "--bare", "-q"], { cwd: bare });
+    const initialized = fixtureGit(bare, "init", "--bare", "-q");
     expect(initialized.exitCode).toBe(0);
     let reviewerCalls = 0;
     try {
@@ -495,7 +500,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const repo = gitRepo();
     const worktree = mkdtempSync(join(tmpdir(), "wuxr-not a git repository-"));
     try {
-      const added = Bun.spawnSync(["git", "worktree", "add", "--detach", worktree], { cwd: repo });
+      const added = fixtureGit(repo, "worktree", "add", "--detach", worktree);
       expect(added.exitCode).toBe(0);
       rmSync(join(repo, ".git", "worktrees"), { recursive: true });
       // Git versions differ in whether they name the gitfile or its target.
@@ -801,7 +806,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const other = gitRepo("other.txt");
     try {
       renameSync(join(incomplete, ".git", "objects"), join(incomplete, "objects-aside"));
-      const tip = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: other });
+      const tip = fixtureGit(other, "rev-parse", "HEAD");
       expect(tip.exitCode).toBe(0);
       const head = tip.stdout.toString().trim();
       writeFileSync(join(incomplete, ".wux-review.yml"), `check: git diff --name-only ${head}~1 ${head}\n`);
@@ -849,7 +854,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     const worktree = mkdtempSync(join(tmpdir(), "wuxr-worktree-"));
     rmSync(worktree, { recursive: true, force: true });
     try {
-      const added = Bun.spawnSync(["git", "worktree", "add", "--detach", worktree, "HEAD"], { cwd: repo });
+      const added = fixtureGit(repo, "worktree", "add", "--detach", worktree, "HEAD");
       expect(added.exitCode).toBe(0);
 
       const result = await callCli(["HEAD~1", "--direct", "--json"], worktree, {
@@ -858,7 +863,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       expect(result.code).toBe(0);
       expect(JSON.parse(result.stdout).verdict).toBe("approve");
     } finally {
-      Bun.spawnSync(["git", "worktree", "remove", "--force", worktree], { cwd: repo });
+      fixtureGit(repo, "worktree", "remove", "--force", worktree);
       rmSync(worktree, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }

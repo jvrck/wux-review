@@ -18,6 +18,7 @@ export type RunCommand = (command: string) => Promise<number>;
 
 const defaultRunCommand: RunCommand = async (command) => {
   const proc = Bun.spawn(["bash", "-c", command], {
+    env: { ...process.env },
     stdout: "inherit",
     stderr: "inherit",
     stdin: "inherit",
