@@ -215,7 +215,37 @@ describe("getDiff", () => {
     expect(diffRead).toBe(false);
   });
 
-  test("a stalled head lookup is killed within the remaining wait budget", async () => {
+  test("zero wait accepts an immediately matching probe without retry", async () => {
+    const calls: string[] = [];
+    const run: Run = async (cmd) => {
+      calls.push(cmd[2]!);
+      await Bun.sleep(5);
+      return cmd[2] === "view" ? ok(JSON.stringify({ headRefOid: EXPECTED_HEAD })) : ok("diff\n");
+    };
+    const result = await getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 0 }, run);
+    expect(result.head).toBe(EXPECTED_HEAD);
+    expect(calls).toEqual(["view", "diff", "diff", "view"]);
+  });
+
+  test("zero wait cancels its single unanswered probe", async () => {
+    let calls = 0;
+    let cancelled = false;
+    const run: Run = async (_cmd, _stdin, signal) => {
+      calls++;
+      return new Promise((_, reject) => signal?.addEventListener("abort", () => {
+        cancelled = true;
+        reject(new Error("probe cancelled"));
+      }));
+    };
+    const start = performance.now();
+    await expect(getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 0 }, run))
+      .rejects.toThrow(/timed out.*expected head/);
+    expect(performance.now() - start).toBeLessThan(1300);
+    expect(calls).toBe(1);
+    expect(cancelled).toBe(true);
+  });
+
+  test("a stalled second probe is killed and reports the last observed SHA", async () => {
     const dir = mkdtempSync(join(tmpdir(), "wuxr-head-wait-"));
     const previousPath = process.env.PATH;
     try {
@@ -233,8 +263,9 @@ echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
 `, { mode: 0o755 });
       process.env.PATH = `${dir}${delimiter}${previousPath}`;
       const start = performance.now();
-      await expect(getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 600 }))
-        .rejects.toThrow(/PR #42.*timed out.*expected head/);
+      const { error } = await captureStderrError(() =>
+        getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 600 }));
+      expect((error as Error).message).toBe(`PR #42 head is ${PR_REFS.headRefOid}, expected ${EXPECTED_HEAD}; push may not have landed`);
       expect(performance.now() - start).toBeLessThan(820);
       const pid = Number(readFileSync(join(dir, "lookup.pid"), "utf8").trim());
       expect(pid).toBeGreaterThan(0);
