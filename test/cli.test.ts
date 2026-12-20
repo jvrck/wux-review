@@ -1558,9 +1558,8 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
-  test("a PR branch name ending in U+00A0 stays pinned to that branch, not a trimmed twin", async () => {
+  test.each(["feature\u00a0", "\u00a0"])("the exact U+00A0 branch %j stays pinned", async (nbspBranch) => {
     const dir = gitRepo();
-    const nbspBranch = "feature\u00a0";
     try {
       repoGit(dir, "branch", "feature", "HEAD~1");
       repoGit(dir, "branch", nbspBranch, "HEAD");
