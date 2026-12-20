@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { getDiff } from "../../src/review/diff";
-import type { Run, RunResult } from "../../src/runtime/exec";
+import { run as execRun, type Run, type RunResult } from "../../src/runtime/exec";
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
 const fail = (stderr: string, code = 128): RunResult => ({ code, stdout: "", stderr });
@@ -247,7 +247,6 @@ describe("getDiff", () => {
 
   test("a stalled second probe is killed and reports the last observed SHA", async () => {
     const dir = mkdtempSync(join(tmpdir(), "wuxr-head-wait-"));
-    const previousPath = process.env.PATH;
     try {
       const gh = join(dir, "gh");
       writeFileSync(gh, `#!/bin/sh
@@ -261,10 +260,18 @@ fi
 echo $$ > "$pidfile"
 echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
 `, { mode: 0o755 });
-      process.env.PATH = `${dir}${delimiter}${previousPath}`;
+      const calls: string[] = [];
+      const run: Run = async (cmd, stdin, signal) => {
+        expect(cmd).toEqual(["gh", "pr", "view", "42", "--json", "headRefOid"]);
+        calls.push("start");
+        const result = await execRun([gh, ...cmd.slice(1)], stdin, signal);
+        calls.push(`exit ${result.code}: ${result.stdout}`);
+        return result;
+      };
       const start = performance.now();
       const { error } = await captureStderrError(() =>
-        getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 600 }));
+        getDiff({ kind: "pr", pr: 42, expectedHead: EXPECTED_HEAD, headWaitMs: 600 }, run));
+      expect(calls.slice(0, 3)).toEqual(["start", `exit 0: {"headRefOid":"${PR_REFS.headRefOid}"}\n`, "start"]);
       expect((error as Error).message).toBe(`PR #42 head is ${PR_REFS.headRefOid}, expected ${EXPECTED_HEAD}; push may not have landed`);
       expect(performance.now() - start).toBeLessThan(820);
       const pid = Number(readFileSync(join(dir, "lookup.pid"), "utf8").trim());
@@ -277,8 +284,6 @@ echo '{"headRefOid":"${PR_REFS.headRefOid}"}'
       }
       expect(() => process.kill(pid, 0)).toThrow(/ESRCH|no such process/i);
     } finally {
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
       rmSync(dir, { recursive: true, force: true });
     }
   });
