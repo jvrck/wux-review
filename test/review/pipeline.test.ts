@@ -70,6 +70,21 @@ describe("runReview", () => {
     await expect(runReview({ ref: "HEAD~1", pr: 7 }, { loadConfig: async () => ({}) })).rejects.toThrow("not both");
   });
 
+  test.each([undefined, "unknown", "a".repeat(64)])("an unpinned diff with invalid observed SHA %p stops before review", async (head) => {
+    let launches = 0;
+    const result = await runReview({ pr: 42, direct: true }, {
+      loadConfig: async () => ({}),
+      getDiff: async () => ({ diff: "diff\n", files: ["x.ts"], head }),
+      runReviewers: async () => {
+        launches++;
+        throw new Error("reviewer launched after invalid observation");
+      },
+    }).catch((error: Error) => error);
+    expect(launches).toBe(0);
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toMatch(/PR #42.*head/i);
+  });
+
   test("an injected PR diff source does not shell out to gh without an injected runner", async () => {
     const originalPath = process.env.PATH;
     const originalWrite = process.stderr.write;

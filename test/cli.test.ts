@@ -1409,7 +1409,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
     }
   });
 
-  test("full SHA-1 and SHA-256 matching-branch local heads remain pinned", async () => {
+  test("a local pin requires a 40-hex observed SHA before reviewer launch", async () => {
     const dir = gitRepo();
     const heads = ["a".repeat(40), "b".repeat(64)];
     let reviewerCalls = 0;
@@ -1444,10 +1444,11 @@ describe("review pipeline (in-process, injected reviewers)", () => {
             return reviewers(...args);
           },
         });
-        expect(result.code).toBe(0);
+        expect(result.code).toBe(head.length === 40 ? 0 : 1);
+        if (head.length === 64) expect(result.stderr).toContain("head");
         expect(capturedTarget).toEqual({ kind: "pr", pr: 42, expectedHead: head, expectedFromLocalHead: true, headWaitMs: undefined });
       }
-      expect(reviewerCalls).toBe(2);
+      expect(reviewerCalls).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1658,22 +1659,84 @@ esac
     const dir = gitRepo();
     const run = sameRepoPrRun("main");
     try {
+      let urlLookups = 0;
       const pins: (string | undefined)[] = [];
       const result = await callCli(["--pr", "42", "--direct"], dir, {
         // Model the value observed from Git before the remote disappears.
         // The URL lookup goes to real git in a repository without named remotes.
-        run: (cmd, ...args) => cmd[1] === "for-each-ref"
-          ? Promise.resolve({ code: 0, stdout: remote + "\n", stderr: "" })
-          : run(cmd, ...args),
+        run: (cmd, ...args) => {
+          if (cmd[1] === "for-each-ref") return Promise.resolve({ code: 0, stdout: remote + "\n", stderr: "" });
+          if (cmd.includes("get-url")) {
+            urlLookups++;
+            return execRun(cmd, ...args);
+          }
+          return run(cmd, ...args);
+        },
         getDiff: async (target) => {
           if (target.kind === "pr") pins.push(target.expectedHead);
-          return { diff: "diff\n", files: [] };
+          return { diff: "diff\n", files: [], head: "a".repeat(40) };
         },
         runReviewers: fakeReviewers([], []),
       });
       expect(result.code).toBe(0);
       expect(pins).toEqual([undefined]);
+      expect(urlLookups).toBe(remote === "missing" ? 1 : 0);
       expect(result.stderr).toBe("wux-review: PR #42: no expected head supplied; reviewing GitHub's current head\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a fatal tracking remote lookup preserves the git config diagnostic before review", async () => {
+    const dir = gitRepo();
+    const run = sameRepoPrRun("main");
+    let diagnostic = "";
+    let diffCalls = 0;
+    let launches = 0;
+    try {
+      trackFixtureBranch(dir, "main");
+      const result = await callCli(["--pr", "42", "--direct"], dir, {
+        run: async (cmd, ...args) => {
+          if (!cmd.includes("get-url")) return run(cmd, ...args);
+          writeFileSync(join(dir, ".git/config"), "[invalid config\n");
+          const lookup = await execRun(cmd, ...args);
+          diagnostic = lookup.stderr.trim();
+          return lookup;
+        },
+        getDiff: async () => { diffCalls++; return { diff: "diff\n", files: [], head: "a".repeat(40) }; },
+        runReviewers: async (...args) => { launches++; return fakeReviewers([], [])(...args); },
+      });
+      expect(diagnostic).toContain("bad config line");
+      expect(diffCalls).toBe(0);
+      expect(launches).toBe(0);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(diagnostic);
+      expect(result.stderr).not.toContain("no expected head");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a PR on an existing dash-prefixed branch pins its commit", async () => {
+    const dir = gitRepo();
+    try {
+      const ref = "refs/heads/-topic";
+      const sha = repoGit(dir, "rev-parse", "HEAD");
+      repoGit(dir, "update-ref", ref, sha);
+      repoGit(dir, "symbolic-ref", "HEAD", ref);
+      trackFixtureBranch(dir, "-topic");
+      let pin: string | undefined;
+      const result = await callCli(["--pr", "42", "--direct"], dir, {
+        run: sameRepoPrRun("-topic"),
+        getDiff: async (target) => {
+          if (target.kind === "pr") pin = target.expectedHead;
+          return { diff: "diff\n", files: [], head: sha };
+        },
+        runReviewers: fakeReviewers([], []),
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(pin).toBe(sha);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
