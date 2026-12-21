@@ -39,11 +39,11 @@ describe("PR1 run layout", () => {
     const stateDir = await stateRoot();
     const run = await createRunDirectory({ stateDir, createdMs: 1, kind: "claude", deadlineMs: 2, legMaxMs: 1 });
     const actual = fs.lstat;
-    const original = await actual(run.path);
+    const original = await actual(run.path, { bigint: true });
     // Simulate a stale identity reading without substituting any filesystem entry.
     const changed = spyOn(fs, "lstat").mockImplementation((async (path, options) => {
       const result = await actual(path, options);
-      if (result.dev === original.dev && result.ino === original.ino) result.ino += 1;
+      if (result.dev === original.dev && result.ino === original.ino) result.ino = original.ino + 1n;
       return result;
     }) as typeof fs.lstat);
     try {
@@ -371,7 +371,7 @@ describe("PR1 run layout", () => {
 
     const retained = await readdir(runsTrashRoot({ stateDir, tempDir: tmpdir() }));
     expect(retained).toHaveLength(1);
-    const retainedVictim = join(runsTrashRoot({ stateDir, tempDir: tmpdir() }), retained[0]!);
+    const retainedVictim = join(runsTrashRoot({ stateDir, tempDir: tmpdir() }), retained[0]!, "run");
     expect(await Bun.file(join(retainedVictim, "keep")).exists()).toBe(true);
     expect((await lstat(retainedVictim)).isDirectory()).toBe(true);
   });

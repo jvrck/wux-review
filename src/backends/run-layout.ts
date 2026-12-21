@@ -1,5 +1,5 @@
-import { constants as fsConstants } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm } from "node:fs/promises";
+import { constants as fsConstants, type BigIntStats } from "node:fs";
+import { chmod, lstat, mkdir, mkdtemp, open, readdir, rename, rm, rmdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -121,12 +121,17 @@ async function writeRunJson(path: string, value: RunJson): Promise<void> {
 }
 
 export async function createRunDirectory(options: CreateRunDirectoryOptions): Promise<RunDirectory> {
-  const root = await ensureRunsRoot(options);
+  if (!Number.isSafeInteger(options.createdMs) || options.createdMs < 0) {
+    throw new Error("run creation timestamp must be a nonnegative safe integer");
+  }
+  const cleanupOptions = { stateDir: configuredStateDir(options.stateDir) };
+  const root = await ensureRunsRoot(cleanupOptions);
   const namePrefix = `r-${options.createdMs.toString(36)}-`;
   const path = await mkdtemp(join(root, namePrefix));
   if (!RUN_NAME.test(basename(path))) {
     throw new Error("created run directory has an unexpected name");
   }
+  const identity = await lstat(path, { bigint: true });
   try {
     await chmod(path, 0o700);
     const cwd = join(path, "cwd");
@@ -148,10 +153,12 @@ export async function createRunDirectory(options: CreateRunDirectoryOptions): Pr
       path,
       cwd,
       ...(home === undefined ? {} : { home }),
-      cleanup: () => removeOwnedDir(path, options),
+      cleanup: () => removeDirectory(path, cleanupOptions, identity),
     };
   } catch (error) {
-    await removeOwnedDir(path, options).catch(() => undefined);
+    await removeDirectory(path, cleanupOptions, identity).catch((cause) => {
+      process.stderr.write(`wux-review: cleanup failed for ${JSON.stringify(path)}: ${String(cause)}\n`);
+    });
     throw error;
   }
 }
@@ -214,55 +221,92 @@ export function cleanupTrashDirectory(path: string, options: CleanupPathOptions 
     : undefined;
 }
 
-export async function removeOwnedDir(path: string, options: CleanupPathOptions = {}): Promise<void> {
+// Validate each ancestor before using its child name. A missing parent is
+// normal during reconciliation; a present but untrusted parent is an error.
+async function ownedDirectoryExists(path: string): Promise<boolean> {
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!info) return false;
+  const uid = currentUid();
+  if (!info.isDirectory() || (uid !== undefined && info.uid !== uid)) {
+    throw new Error(`expected a real current-user owned directory at ${JSON.stringify(path)}`);
+  }
+  return true;
+}
+
+async function checkRetainedSlot(path: string, options: CleanupPathOptions): Promise<void> {
+  const trash = runsTrashRoot(options);
+  for (const parent of [reviewStateRoot(options), runsRoot(options), trash]) {
+    if (!await ownedDirectoryExists(parent)) return;
+  }
+  const prefix = basename(path) + ".";
+  const slot = (await readdir(trash)).find((name) =>
+    name.startsWith(prefix) && /^[A-Za-z0-9]{6}$/.test(name.slice(prefix.length)));
+  if (slot) throw new Error(`cleanup incomplete: retained slot ${JSON.stringify(join(trash, slot))}`);
+}
+
+export function removeOwnedDir(path: string, options: CleanupPathOptions = {}): Promise<void> {
+  return removeDirectory(path, options);
+}
+
+async function removeDirectory(path: string, options: CleanupPathOptions, created?: BigIntStats): Promise<void> {
   if (!validateCleanupDirectory(path, options)) return;
+  const temporary = dirname(path) === resolve(options.tempDir ?? tmpdir());
+  const homes = legacyCodexHomeRoot(options);
+  if (!temporary && path.startsWith(homes + "/")) {
+    const parents = [reviewStateRoot(options), homes];
+    if (dirname(path) !== homes) parents.push(dirname(path));
+    for (const parent of parents) {
+      if (!await ownedDirectoryExists(parent)) return checkRetainedSlot(path, options);
+    }
+  }
   let metadata;
   try {
-    metadata = await lstat(path);
+    metadata = await lstat(path, { bigint: true });
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!temporary) await checkRetainedSlot(path, options);
+    return;
   }
   const uid = currentUid();
-  if (!metadata.isDirectory() || metadata.isSymbolicLink() || (uid !== undefined && metadata.uid !== uid)) {
+  if (!metadata.isDirectory() || (uid !== undefined && metadata.uid !== BigInt(uid))) {
     process.stderr.write(`wux-review: leaving unowned cleanup path ${JSON.stringify(path)}\n`);
     return;
   }
-
-  const temporaryRoot = resolve(options.tempDir ?? tmpdir());
-  if (dirname(path) === temporaryRoot) {
+  if (temporary) {
     await rm(path, { recursive: true, force: true });
     return;
   }
-  const trash = runsTrashRoot(options);
+
   await ensureRunsRoot(options);
-  const destination = join(trash, `${basename(path)}.${process.pid}.${Math.random().toString(36).slice(2, 10)}`);
+  const trash = runsTrashRoot(options);
+  await checkRetainedSlot(path, options);
+  const slot = await mkdtemp(join(trash, basename(path) + "."));
+  const destination = join(slot, "run");
   try {
     await options.beforeRename?.(path);
     await rename(path, destination);
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-  let renamed;
-  try {
-    renamed = await lstat(destination);
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      process.stderr.write(`wux-review: leaving unverified cleanup path ${JSON.stringify(destination)}\n`);
-      return;
-    }
-    throw error;
-  }
-  if (
-    !renamed.isDirectory()
-    || renamed.isSymbolicLink()
-    || (uid !== undefined && renamed.uid !== uid)
-    || renamed.dev !== metadata.dev
-    || renamed.ino !== metadata.ino
-  ) {
-    process.stderr.write(`wux-review: leaving replaced cleanup path ${JSON.stringify(destination)}\n`);
+    await rmdir(slot);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await checkRetainedSlot(path, options);
     return;
   }
-  await rm(destination, { recursive: true, force: true });
+
+  try {
+    const moved = await lstat(destination, { bigint: true });
+    const identity = created ?? metadata;
+    if (!moved.isDirectory() || moved.uid !== identity.uid ||
+        moved.dev !== identity.dev || moved.ino !== identity.ino ||
+        moved.dev !== metadata.dev || moved.ino !== metadata.ino) {
+      process.stderr.write(`wux-review: leaving replaced cleanup path ${JSON.stringify(destination)}\n`);
+      return;
+    }
+    await rm(destination, { recursive: true, force: true });
+    await rmdir(slot);
+  } catch (error) {
+    throw new Error(`cleanup failed at retained slot ${JSON.stringify(slot)}: ${String(error)}`, { cause: error });
+  }
 }
