@@ -193,6 +193,14 @@ describe("postToPr", () => {
     expect(results.every((result) => result.round === 2)).toBe(true);
   });
 
+  test.each(["7.5", "7days", "-1", "seven", ""])("an invalid legacy round token '%s' stops all writes", async (token) => {
+    const comment = legacyHistoric("codex", 7);
+    comment.body = comment.body.replace("round 7", `round ${token}`);
+    const { run, calls } = harness({ comments: [comment], legacyIds: ["old"] });
+    await expect(postToPr(42, { ...ENV }, run)).rejects.toThrow("unreadable owned historic comment");
+    expect(calls.filter((call) => call.includes("-X"))).toHaveLength(0);
+  });
+
   test("a quoted header in legacy findings cannot set the next round", async () => {
     const comment = legacyHistoric("codex", 7);
     comment.body = "<!-- dual-review:codex -->\n\n## Prior verdict\n\nQuoted report follows\n" + comment.body.split("\n")[2];
