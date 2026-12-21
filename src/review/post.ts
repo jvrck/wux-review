@@ -1,5 +1,5 @@
 import { run as defaultRun, type Run } from "../runtime/exec";
-import { WuxReviewError } from "../runtime/errors";
+import { oneLine, WuxReviewError } from "../runtime/errors";
 import type { ConsolidatedFinding, VerdictEnvelope } from "./consolidate";
 import type { ReviewerName, Severity } from "./types";
 
@@ -111,7 +111,7 @@ export function postedVerdictMessage(posted: PostResult[]): string {
   const failures = posted.flatMap((result) => result.failures ?? []);
   const legs = [
     ...posted.map((result) => `${result.reviewer} ${result.url}`),
-    ...failures.map((failure) => `${failure.reviewer} failed: ${failure.error}`),
+    ...failures.map((failure) => `${failure.reviewer} failed: ${oneLine(failure.error)}`),
   ].join(" · ");
   const qualifier = failures.length === 0 ? "posted" : "partially posted";
   return `verdict ${qualifier} (round ${posted[0]!.round}) — ${legs}`;
