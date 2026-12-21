@@ -52,6 +52,8 @@ export interface ReviewInput {
   // structurally observable, so new callers cannot accidentally bypass Wux.
   direct?: boolean;
   signal?: AbortSignal;
+  // The direct CLI forwards interrupts to bounded head probes only.
+  headSignal?: AbortSignal;
   // Worker-supplied refutations (#101), from `--refutations <file>`. Each is keyed
   // and merged into the per-leg session ledger this round, shown to the leg, and
   // used to demote a refuted-and-still-unproven must-fix it re-raises.
@@ -375,7 +377,7 @@ async function acquireReviewDiff(input: ReviewInput, deps: ReviewDeps, waitMs?: 
   }
   const pr = input.pr;
   const run = deps.run ?? defaultRun;
-  const wait = new HeadWait(waitMs ?? 60_000, undefined, input.signal);
+  const wait = new HeadWait(waitMs ?? 60_000, undefined, input.headSignal ?? input.signal);
   const discovery: Run = (cmd, stdin) => wait.bounded(
     (signal) => run(cmd, stdin, signal, input.cwd, "head-probe"),
     () => new WuxReviewError(`PR #${pr} timed out discovering the expected head`),

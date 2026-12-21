@@ -21,9 +21,9 @@ export const run: Run = async (cmd, stdin, signal, cwd, mode): Promise<RunResult
     stdout: "pipe",
     stderr: "pipe",
   });
-  // A helper can keep the probe's pipes open after gh exits. At the deadline
-  // stop the whole process group created for this invocation. Detached probes
-  // receive Ctrl-C through the review abort signal.
+  // A helper can hold the pipes after the probe exits. Both CLI modes forward
+  // SIGINT and SIGTERM to the bounded probe signal. It stops the private group
+  // on interruption or when the shared head deadline expires.
   const stopGroup = () => {
     try {
       process.kill(-proc.pid, "SIGKILL");

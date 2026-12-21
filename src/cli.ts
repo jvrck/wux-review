@@ -232,8 +232,13 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
   // malformed file fails fast with a typed error (it's explicit operator input).
   const refutations = opts.refutations !== undefined ? await loadRefutations(opts.refutations) : undefined;
 
-  const interrupt = opts.direct !== true ? new AbortController() : undefined;
-  const interruptParent = () => interrupt?.abort("parent-interrupted");
+  const interrupt = opts.direct !== true || opts.pr !== undefined ? new AbortController() : undefined;
+  const interruptParent = (signal: NodeJS.Signals) => {
+    interrupt?.abort("parent-interrupted");
+    // The once-handler has been removed. After stopping any private probe group,
+    // preserve direct mode's normal termination by the original signal.
+    if (opts.direct) process.kill(process.pid, signal);
+  };
   if (interrupt !== undefined) {
     process.once("SIGINT", interruptParent);
     process.once("SIGTERM", interruptParent);
@@ -249,7 +254,8 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
         session: opts.session,
         direct: opts.direct,
         refutations,
-        signal: interrupt?.signal,
+        signal: opts.direct ? undefined : interrupt?.signal,
+        headSignal: interrupt?.signal,
       },
       { runReviewers: deps.runReviewers, getDiff: deps.getDiff, run: deps.run },
     );
