@@ -202,15 +202,20 @@ async function pointOlderComments(
     const lines = comment.body.split(/\r?\n/);
     const pointerLine = lines[1] ?? "";
     if (comment.reviewer !== reviewer || comment.round >= round || SUPERSEDED.test(pointerLine)) continue;
-    const lineBreak = comment.body.match(/\r?\n/);
-    const newline = lineBreak?.index ?? -1;
-    const eol = lineBreak?.[0] ?? "\n";
-    const body = newline < 0
-      ? `${comment.body}\n> Superseded by round ${round}: ${url}`
-      : `${comment.body.slice(0, newline)}${eol}> Superseded by round ${round}: ${url}${eol}${comment.body.slice(newline + eol.length)}`;
+    const endpoint = `repos/${repo}/issues/comments/${comment.id}`;
     try {
+      // Read the JSON object so gh's output newline stays outside the body.
+      const freshBody: unknown = JSON.parse(await capture(run, ["gh", "api", endpoint]))?.body;
+      const marker = markerFor(reviewer);
+      if (typeof freshBody !== "string" || freshBody.split(/\r?\n/, 1)[0] !== marker) {
+        throw new WuxReviewError("fresh comment is missing its reviewer marker");
+      }
+      const rest = freshBody.slice(marker.length);
+      const eol = rest.startsWith("\r\n") ? "\r\n" : "\n";
+      if (SUPERSEDED.test(rest.slice(eol.length))) continue;
+      const body = `${marker}${eol}> Superseded by round ${round}: ${url}${rest}`;
       await capture(run, [
-        "gh", "api", "-X", "PATCH", `repos/${repo}/issues/comments/${comment.id}`,
+        "gh", "api", "-X", "PATCH", endpoint,
         "-f", `body=${body}`, "--jq", ".html_url",
       ]);
     } catch (err) {
