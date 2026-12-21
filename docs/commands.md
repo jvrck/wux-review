@@ -166,7 +166,8 @@ The reviewed target and destination PR can differ.
 Unreadable owned history or a next-round overflow stops posting before any PR
 write. An empty comment URL is detected after the POST returns. That comment
 may already exist on the PR. The affected leg is reported as failed and its
-older comments receive no pointers. If both legs fail, posting reports a failure.
+older comments receive no pointers. If posting fails entirely, MCP returns
+`verdict not posted: <reason>` alongside the verdict.
 
 Each new comment opens with a visible header line:
 
@@ -184,8 +185,8 @@ Round allocation is intentionally lightweight: there is no lock or daemon.
 Concurrent posters can race and produce duplicate round numbers, so serialize
 posting for a PR when exact round uniqueness matters. Immediately before each
 pointer edit, wux-review reads the older comment again and preserves its line
-endings. An edit made between that final read and the PATCH can still be
-overwritten.
+endings. If the comment’s round has changed, wux-review skips the pointer and
+warns. An edit made between that final read and the PATCH can still be overwritten.
 
 On completion the CLI prints a positive posted-verdict signal to **stderr** (so it
 never corrupts the machine-readable `--json` verdict on stdout):

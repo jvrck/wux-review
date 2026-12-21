@@ -21,7 +21,8 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   line endings. If only one post succeeds, the result names its URL and the
   failed reviewer. A missing URL counts as a failed post. Unreadable history or
   round overflow stops posting before any writes. Posting failures leave the
-  verdict and exit code intact. Concurrent posters can select the same round.
+  verdict and exit code intact. MCP includes the reason if posting fails
+  entirely. Concurrent posters can select the same round.
 
 ### Fixed
 
