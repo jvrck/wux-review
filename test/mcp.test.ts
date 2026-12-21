@@ -262,7 +262,7 @@ describe("review_diff MCP server", () => {
     }
   });
 
-  test("a post_to_pr failure is swallowed; the review still succeeds", async () => {
+  test("a total posting failure reaches the MCP client alongside a successful review", async () => {
     const dir = gitRepo();
     const prevCwd = process.cwd();
     process.chdir(dir);
@@ -279,6 +279,7 @@ describe("review_diff MCP server", () => {
           const result = await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
           expect(result.isError).toBeFalsy();
           expect(JSON.parse(textOf(result)).verdict).toBe("approve");
+          expect(result.content).toContainEqual({ type: "text", text: "verdict not posted: gh exploded" });
         },
       );
     } finally {
