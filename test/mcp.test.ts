@@ -238,6 +238,30 @@ describe("review_diff MCP server", () => {
     }
   });
 
+  test("a half-post returns the failed leg alongside the review verdict", async () => {
+    const dir = gitRepo();
+    const prevCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      await withServer({
+        loadConfig: async () => ({}),
+        runReviewers: fakeReviewers([], []),
+        postToPr: async () => [{
+          reviewer: "claude", round: 2, url: "https://github.test/posted",
+          failures: [{ reviewer: "codex", error: "comment unavailable" }],
+        }],
+      }, async (client) => {
+        const result = await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
+        expect(result.isError).toBeFalsy();
+        expect(JSON.parse(textOf(result)).verdict).toBe("approve");
+        expect(result.content).toContainEqual({ type: "text", text: expect.stringContaining("codex failed: comment unavailable") });
+      });
+    } finally {
+      process.chdir(prevCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a post_to_pr failure is swallowed; the review still succeeds", async () => {
     const dir = gitRepo();
     const prevCwd = process.cwd();

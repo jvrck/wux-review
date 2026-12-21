@@ -283,6 +283,11 @@ describe("postToPr", () => {
         body: "<!-- dual-review:claude -->\n<!-- dual-review:round=not-a-number -->\n\n**Dual-review (claude) — round 7**",
       },
       {
+        id: "bad-round-under-pointer",
+        url: "https://github.test/comments/bad-round-under-pointer",
+        body: "<!-- dual-review:claude -->\n> Superseded by round 3: next\n<!-- dual-review:round=broken -->",
+      },
+      {
         id: "unknown-marker",
         url: "https://github.test/comments/unknown-marker",
         body: "<!-- dual-review:other -->\n<!-- dual-review:round=3 -->\n\nbody",
@@ -371,9 +376,7 @@ describe("postToPr", () => {
       }]);
       expect(findAll(calls, "PATCH").some((p) => p.join(" ").includes("comments/c1"))).toBe(true);
       expect(findAll(calls, "PATCH").some((p) => p.join(" ").includes("comments/x1"))).toBe(false);
-      expect(stderr.join("")).toContain("claude posted https://github.test/comments/new-claude");
-      expect(stderr.join("")).toContain("codex failed:");
-      expect(stderr.join("")).toContain("codex: nested failure");
+      expect(stderr).toEqual([]);
     } finally {
       process.stderr.write = original;
     }
@@ -406,7 +409,8 @@ describe("postToPr", () => {
       expect(results.map((result) => result.reviewer)).toEqual(["codex"]);
       expect(findAll(calls, "PATCH").some((call) => call.join(" ").includes("comments/c-empty"))).toBe(false);
       expect(findAll(calls, "PATCH").some((call) => call.join(" ").includes("comments/x-ok"))).toBe(true);
-      expect(stderr.join("")).toContain("claude failed:");
+      expect(results[0]?.failures).toEqual([{ reviewer: "claude", error: expect.stringContaining("empty .html_url") }]);
+      expect(stderr).toEqual([]);
     } finally {
       process.stderr.write = original;
     }
