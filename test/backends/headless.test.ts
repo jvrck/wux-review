@@ -1436,6 +1436,7 @@ describe("observable Wux adapter", () => {
       cleanupDir: "/state/wux-review/runs/r-kf12oi-ABC123",
       cleanupTrashDir: "/state/wux-review/runs/.trash",
     });
+    expect(script).toMatch(/PATH=\/usr\/bin:\/bin mktemp -d \.\/[^ ]*X{6,}/);
     const helpers = script.split("\n").filter((line) => /\b(?:mv|rm)\b/.test(line));
     expect(helpers.length).toBeGreaterThanOrEqual(3);
     for (const line of helpers) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { statSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +18,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(scratch, { recursive: true, force: true }));
 
-async function runWrapper(argv = ["/usr/bin/true"]) {
+async function runWrapper(argv = ["/usr/bin/true"], cleanupTrashDir = trash) {
   const argsPath = join(scratch, "args");
   const readyPath = join(scratch, "ready");
   const donePath = join(scratch, "done");
@@ -29,7 +30,7 @@ async function runWrapper(argv = ["/usr/bin/true"]) {
     stdoutPath: join(scratch, "stdout"),
     stderrPath: join(scratch, "stderr"),
     cleanupDir: run,
-    cleanupTrashDir: trash,
+    cleanupTrashDir,
   }));
   const process = Bun.spawn(["/bin/bash", scriptPath], { stderr: "pipe" });
   const stderr = await new Response(process.stderr).text();
@@ -60,6 +61,20 @@ test("startup refuses a regular file as a run directory", async () => {
   expect(await runWrapper()).toContain("cleanup");
   expect(await Bun.file(run).text()).toBe("keep");
   expect(await readdir(trash)).toEqual([]);
+});
+
+// Linux CI normally provides a second device via tmpfs.
+const tmpfs = process.platform === "linux" ? statSync("/dev/shm", { throwIfNoEntry: false }) : undefined;
+test.skipIf(!tmpfs || tmpfs.dev === statSync(tmpdir()).dev)("wrapper declines a cross-device trash move", async () => {
+  const otherTrash = await mkdtemp("/dev/shm/wuxr-trash-");
+  try {
+    await mkdir(run, { mode: 0o700 });
+    await Bun.write(join(run, "result"), "done");
+    expect(await runWrapper(undefined, otherTrash)).toContain("cleanup");
+    expect(await Bun.file(join(run, "result")).text()).toBe("done");
+  } finally {
+    await rm(otherTrash, { recursive: true, force: true });
+  }
 });
 
 test("normal cleanup removes its populated run and leaves trash empty", async () => {
