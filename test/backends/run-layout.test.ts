@@ -68,6 +68,17 @@ describe("PR1 run layout", () => {
     expect(await readdir(trash)).toEqual([]);
   });
 
+  test.each(["codex-homes", "enclosing home"])("cleanup diagnoses an invalid legacy ancestor: %s", async (level) => {
+    const stateDir = await stateRoot();
+    const homes = join(stateDir, "wux-review", "codex-homes");
+    const home = join(homes, "wuxr-codex-home-AbC123");
+    const ancestor = level === "codex-homes" ? homes : home;
+    await mkdir(level === "codex-homes" ? join(stateDir, "wux-review") : homes, { recursive: true });
+    await writeFile(ancestor, "ordinary file");
+    await expect(removeOwnedDir(join(home, "wuxr-reviewer-cwd-Def456"), { stateDir })).rejects.toThrow("owned directory");
+    expect(await Bun.file(ancestor).text()).toBe("ordinary file");
+  });
+
   test("T-runjson-present: creates a private per-leg run with a parent-written record", async () => {
     const stateDir = await stateRoot();
     const run = await createRunDirectory({
