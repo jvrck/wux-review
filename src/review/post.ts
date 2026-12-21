@@ -192,12 +192,19 @@ function commentRound(lines: string[], reviewer: ReviewerName, id: string, url: 
   if (roundKey?.startsWith(ROUND_MARKER_PREFIX) === true && markerRound === undefined) {
     throw historicCommentError(id, url, `invalid round key: ${roundKey}`);
   }
-  const headerRound = lines[2 + pointerOffset]
-    ?.match(/^\*\*Dual-review \((claude|codex)\) — round (\d+)\b/);
-  const legacyRound = headerRound?.[1] === reviewer ? headerRound[2] : undefined;
-  const round = Number(markerRound ?? legacyRound ?? "1");
+  let token = markerRound;
+  if (token === undefined) {
+    const header = lines[2 + pointerOffset]?.match(/^\*\*Dual-review \((claude|codex)\) — round\b(.*)$/);
+    if (header?.[1] !== reviewer) return 1;
+    // The visible header may end its bold span immediately after the number.
+    token = header[2]!.trim().split(/\s+/, 1)[0]!.replace(/\*\*$/, "");
+    if (!/^\d+$/.test(token)) {
+      throw historicCommentError(id, url, `invalid legacy round: ${token || "(missing)"}`);
+    }
+  }
+  const round = Number(token);
   if (!Number.isSafeInteger(round) || round < 1) {
-    throw historicCommentError(id, url, `round is out of range: ${markerRound ?? legacyRound}`);
+    throw historicCommentError(id, url, `round is out of range: ${token}`);
   }
   return round;
 }
