@@ -579,7 +579,8 @@ export function buildObservableWrapperScript(paths: {
   const command = paths.envPath === undefined
     ? '"${__a[@]}"'
     : '/usr/bin/env -i "${__e[@]}" "${__a[@]}"';
-  const invoke = command + " " + redir + " > " + shq(paths.stdoutPath) + " 2> " + shq(paths.stderrPath);
+  const invoke = command + " " + redir + " > " + shq(paths.stdoutPath) + " 2> " + shq(paths.stderrPath)
+    + (paths.cleanupDir === undefined ? "" : " 9<&-");
   // Wrapper mechanics must not depend on the reviewer's PATH. The direct path
   // accepts an absolute reviewer argv under a deliberately restricted PATH, so
   // observable mode must still be able to sleep and atomically publish markers.
@@ -648,8 +649,17 @@ export function buildObservableWrapperScript(paths: {
     `__run=${shq(paths.cleanupDir)}`,
     `__trash=${shq(paths.cleanupTrashDir ?? dirname(paths.cleanupDir))}`,
     '__run_id=$(__dir_id "$__run")',
+    // Open "." from inside the checked directory. Opening the original pathname
+    // as a file could block if it became a FIFO. The fixed fd works in Bash 3.2.
+    'case "$__run_id" in [Dd]irectory:"$EUID":*)',
+    '  if pushd -- "$__run" >/dev/null; then',
+    '    if ! exec 9<. || [ "$(__dir_id .)" != "$__run_id" ]; then __run_id=; fi',
+    '    popd >/dev/null || exit 126',
+    '  else __run_id=; fi',
+    'esac',
     '__trash_id=$(__dir_id "$__trash")',
     '__remove_run() (',
+    '  if [ -x "${__run%/*}" ] && [ ! -e "$__run" ] && [ ! -L "$__run" ]; then return 0; fi',
     '  case "$__run_id" in [Dd]irectory:"$EUID":*) ;; *) return 1 ;; esac',
     paths.cleanupTrashDir === undefined
       // A legacy temporary cwd may have a system-owned parent.

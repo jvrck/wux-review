@@ -44,7 +44,7 @@ test("wrapper pins the run directory without lending its descriptor to the revie
   const probe = process.platform === "darwin"
     ? 'lsof -a -p "$PPID" -d 9 "$1" >/dev/null'
     : '[ "/proc/$PPID/fd/9" -ef "$1" ]';
-  await runWrapper(["/bin/bash", "-c", probe + ' && [ ! /dev/fd/9 -ef "$1" ]', "_", run]);
+  await runWrapper(["/bin/bash", "-c", probe + ' && [ ! -e /dev/fd/9 ]', "_", run]);
 });
 
 test("already removed run exits quietly and leaves trash empty", async () => {
