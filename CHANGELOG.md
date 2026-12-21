@@ -23,6 +23,13 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   stripped some overrides during discovery and allowed the command to continue.
   `GIT_INDEX_FILE` is allowed, including the index a pre-commit hook sets.
 
+- **Pinned pull-request reviews.** `--pr` defaults to local `HEAD` on a matching
+  branch whose upstream identifies the PR's repository. `--expect-head` supplies
+  an explicit SHA. The wait for that SHA includes discovery. A zero wait makes
+  one probe with a one-second total limit. Every PR review requires a 40-hex
+  observed head SHA before either reviewer starts. JSON records the full SHA,
+  and PR comments and the posted-verdict message show its short form.
+
 ## 2026.12.14
 
 ### Fixed

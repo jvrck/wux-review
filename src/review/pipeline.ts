@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { run as defaultRun, type Run } from "../runtime/exec";
 import { loadConfig as defaultLoadConfig } from "./config";
 import { consolidate, findingKey, type VerdictEnvelope } from "./consolidate";
 import { getDiff as defaultGetDiff, type ReviewDiff } from "./diff";
+import { HeadWait } from "./head-wait";
 import { resolveLenses, type Lens } from "./lenses";
+import { isObjectId, normalizeObjectId } from "./object-id";
 import {
   runReviewers as defaultRunReviewers,
   type DualReviewResult,
@@ -41,6 +44,7 @@ class SessionStateConflictError extends WuxReviewError {}
 export interface ReviewInput {
   ref?: string;
   pr?: number;
+  expectedHead?: string;
   lenses?: string[];
   session?: string;
   cwd?: string;
@@ -48,6 +52,8 @@ export interface ReviewInput {
   // structurally observable, so new callers cannot accidentally bypass Wux.
   direct?: boolean;
   signal?: AbortSignal;
+  // The direct CLI forwards interrupts to bounded head probes only.
+  headSignal?: AbortSignal;
   // Worker-supplied refutations (#101), from `--refutations <file>`. Each is keyed
   // and merged into the per-leg session ledger this round, shown to the leg, and
   // used to demote a refuted-and-still-unproven must-fix it re-raises.
@@ -67,26 +73,28 @@ export interface ReviewDeps {
   getDiff?: (target: Target) => Promise<ReviewDiff>;
   observableRoundStore?: ObservableRoundStore;
   acquireObservableLock?: (reviewId: string) => Promise<() => Promise<void>>;
+  run?: Run;
 }
 
 export async function runReview(input: ReviewInput, deps: ReviewDeps = {}): Promise<VerdictEnvelope> {
   if (input.ref !== undefined && input.pr !== undefined) {
     throw new WuxReviewError("provide either a ref or pr, not both");
   }
+  if (input.expectedHead !== undefined && input.pr === undefined) {
+    throw new WuxReviewError("expected head requires a PR target");
+  }
   throwIfObservableReviewAborted(input);
 
   const loadConfig = deps.loadConfig ?? defaultLoadConfig;
   const config = await loadConfig();
   const lenses = resolveLenses({ cliLenses: input.lenses, config });
-  const target = resolveTarget({ ref: input.ref, pr: input.pr });
-  const getDiff = deps.getDiff ?? defaultGetDiff;
   // The diff is the FULL cumulative base...head change for the target, computed
   // identically regardless of session state (#94): a `--session` re-review is fed
   // the same full diff as the first review — never just the commits since the last
   // round — so it can never false-flag earlier-commit content (e.g. tests) as
   // missing. Prior findings (loaded below) ride along the prompt as context only;
   // they do not scope this diff.
-  const { diff } = await getDiff(target);
+  const { diff, head } = await acquireReviewDiff(input, deps, config.prHeadWaitMs);
   throwIfObservableReviewAborted(input);
 
   // An explicit session id (CLI `--session`, MCP `session`) means session mode:
@@ -287,6 +295,7 @@ export async function runReview(input: ReviewInput, deps: ReviewDeps = {}): Prom
       claude,
       codex,
       evidence,
+      head,
     };
     if (!observable) {
       return await finalizeReviewRound(finalization, store);
@@ -362,6 +371,151 @@ export async function runReview(input: ReviewInput, deps: ReviewDeps = {}): Prom
   }
 }
 
+async function acquireReviewDiff(input: ReviewInput, deps: ReviewDeps, waitMs?: number): Promise<ReviewDiff> {
+  if (input.pr === undefined) {
+    return (deps.getDiff ?? defaultGetDiff)(resolveTarget(input));
+  }
+  const pr = input.pr;
+  const run = deps.run ?? defaultRun;
+  const wait = new HeadWait(waitMs ?? 60_000, undefined, input.headSignal ?? input.signal);
+  const discovery: Run = (cmd, stdin) => wait.bounded(
+    (signal) => run(cmd, stdin, signal, input.cwd, "head-probe"),
+    () => new WuxReviewError(`PR #${pr} timed out discovering the expected head`),
+  );
+  const skipInjectedDiffLookup = input.expectedHead === undefined
+    && deps.getDiff !== undefined
+    && deps.run === undefined;
+  const expectedHead = skipInjectedDiffLookup ? undefined : await resolveExpectedHead(pr, input.expectedHead, discovery);
+  const target: Target = { kind: "pr", pr, expectedHead, headWaitMs: waitMs };
+  if (expectedHead !== undefined && input.expectedHead === undefined) target.expectedFromLocalHead = true;
+  throwIfObservableReviewAborted(input, "during PR head acquisition");
+  const acquire: Run = async (cmd, stdin, probeSignal, _cwd, mode) => {
+    throwIfObservableReviewAborted(input, "during PR diff acquisition");
+    const result = await run(cmd, stdin, probeSignal ?? input.signal, input.cwd, mode);
+    throwIfObservableReviewAborted(input, "during PR diff acquisition");
+    return result;
+  };
+  const result = deps.getDiff ? await deps.getDiff(target) : await defaultGetDiff(target, acquire, undefined, wait);
+  if (!isObjectId(result.head) || result.head.length !== 40) {
+    const detail = result.head === undefined ? "missing head" : "invalid head SHA";
+    const expected = expectedHead === undefined ? "a 40-hex SHA" : expectedHead;
+    throw new WuxReviewError(`PR #${pr} diff has a ${detail}, expected ${expected}`);
+  }
+  const head = normalizeObjectId(result.head);
+  if (expectedHead !== undefined && head !== expectedHead) {
+    throw new WuxReviewError(`PR #${pr} diff returned head ${head}, expected ${expectedHead}`);
+  }
+  return { ...result, head };
+}
+
+async function validBranchName(name: string, run: Run, source: "pr" | "local"): Promise<boolean> {
+  if (!name || /[\x00-\x20\x7f]/.test(name)) return false;
+  if (source === "pr") {
+    const ref = await run(["git", "check-ref-format", `refs/heads/${name}`]);
+    return ref.code === 0;
+  }
+  const checked = await run(["git", "check-ref-format", "--branch", name]);
+  return checked.code === 0 && checked.stdout === name + "\n";
+}
+
+// Git reports the configured tracking remote of this exact branch, independent
+// of gh's default repository. Local paths and unknown URL forms cannot prove a pin.
+async function upstreamRepository(ref: string, run: Run): Promise<string | undefined> {
+  const upstream = await run(["git", "for-each-ref", "--format=%(upstream:remotename)", ref]);
+  if (upstream.code !== 0 || !upstream.stdout) {
+    throw new WuxReviewError(`could not read upstream for ${ref}: ${upstream.stderr.trim() || "branch unavailable"}`);
+  }
+  const remote = upstream.stdout.replace(/\n$/, "");
+  if (!remote || remote === ".") return undefined;
+  // A literal URL (including scp-style SSH) is not a named tracking remote.
+  if (/^(?:[a-z][a-z0-9+.-]*:\/\/|[^/:\s]+:.+)/i.test(remote)) return undefined;
+  const result = await run(["env", "LC_ALL=C", "LANGUAGE=C", "git", "remote", "get-url", "--", remote]);
+  if (result.code !== 0) {
+    const detail = result.stderr.replace(/\n$/, "");
+    if (detail === `error: No such remote '${remote}'`) return undefined;
+    throw new WuxReviewError(detail || `git remote get-url exited with status ${result.code}`);
+  }
+  const url = result.stdout.replace(/\n$/, "");
+  const match = /^(?:https?:\/\/|ssh:\/\/git@)([\w.-]+)\/([\w.-]+\/[\w.-]+)\/?$/i.exec(url)
+    ?? /^git@([\w.-]+):([\w.-]+\/[\w.-]+)\/?$/i.exec(url);
+  return match ? `${match[1]}/${match[2]!.replace(/\.git$/, "")}`.toLowerCase() : undefined;
+}
+
+async function resolveExpectedHead(pr: number, explicit: string | undefined, run: Run): Promise<string | undefined> {
+  if (explicit !== undefined) {
+    if (!isObjectId(explicit)) {
+      throw new WuxReviewError("expected head must be a valid full commit SHA");
+    }
+    return normalizeObjectId(explicit);
+  }
+  const view = await run(["gh", "pr", "view", String(pr), "--json", "isCrossRepository,headRefName,url"]);
+  if (view.code !== 0) {
+    const detail = view.stderr.trim() || `gh pr view exited with status ${view.code}`;
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: ${detail}`);
+  }
+  let parsedHead: unknown;
+  try {
+    parsedHead = JSON.parse(view.stdout) as unknown;
+  } catch {
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid JSON from gh pr view`);
+  }
+  if (parsedHead === null || typeof parsedHead !== "object" || Array.isArray(parsedHead)) {
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
+  }
+  const prHead = parsedHead as { isCrossRepository?: unknown; headRefName?: unknown; url?: unknown };
+  if (
+    typeof prHead.isCrossRepository !== "boolean"
+    || typeof prHead.headRefName !== "string"
+    || !(await validBranchName(prHead.headRefName, run, "pr"))
+  ) {
+    throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
+  }
+  if (!prHead.isCrossRepository) {
+    // For a non-fork PR the canonical PR URL also identifies its head repository.
+    const repo = typeof prHead.url === "string"
+      ? /^https?:\/\/([\w.-]+\/[\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(prHead.url)
+      : null;
+    if (!repo || repo[2] !== String(pr)) {
+      throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid pull request URL`);
+    }
+    const branch = await run(["git", "rev-parse", "--symbolic-full-name", "HEAD"]);
+    if (branch.code !== 0) {
+      const detail = branch.stderr.trim() || `git rev-parse --symbolic-full-name HEAD exited with status ${branch.code}`;
+      throw new WuxReviewError(`PR #${pr}: could not read local branch: ${detail}`);
+    }
+    // Strip only git's trailing newline: branch names may contain other whitespace (e.g. U+00A0).
+    const localBranch = branch.stdout.endsWith("\n") ? branch.stdout.slice(0, -1) : branch.stdout;
+    if (localBranch === "") {
+      throw new WuxReviewError(`PR #${pr}: could not read local branch: empty output`);
+    }
+    if (/[\x00-\x1f\x7f]/.test(localBranch)) {
+      throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
+    }
+    const prBranchRef = `refs/heads/${prHead.headRefName}`;
+    if (localBranch === prBranchRef) {
+      // Read the PR branch ref itself, not HEAD, so a checkout switch between lookups cannot pin another branch's commit.
+      const head = await run(["git", "show-ref", "--verify", "--hash", prBranchRef]);
+      if (head.code !== 0) {
+        const detail = head.stderr.trim() || `git show-ref --verify --hash ${prBranchRef} exited with status ${head.code}`;
+        throw new WuxReviewError(`PR #${pr}: could not read local HEAD: ${detail}`);
+      }
+      const localHead = head.stdout.trim();
+      if (!isObjectId(localHead)) {
+        throw new WuxReviewError(`PR #${pr}: local HEAD is not a full commit SHA: ${localHead || "<empty>"}`);
+      }
+      if (await upstreamRepository(prBranchRef, run) === repo[1]!.toLowerCase()) {
+        return normalizeObjectId(localHead);
+      }
+    } else if (localBranch !== "HEAD") {
+      if (!localBranch.startsWith("refs/heads/") || !(await validBranchName(localBranch.slice("refs/heads/".length), run, "local"))) {
+        throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
+      }
+    }
+  }
+  process.stderr.write(`wux-review: PR #${pr}: no expected head supplied; reviewing GitHub's current head\n`);
+  return undefined;
+}
+
 function throwIfObservableReviewAborted(
   input: ReviewInput,
   phase = "before child launch",
@@ -382,6 +536,7 @@ export interface FinalizeReviewRoundInput {
   claude: ReviewResult;
   codex: ReviewResult;
   evidence?: { claude: ReviewRoundEvidence["claude"]; codex: ReviewRoundEvidence["codex"] };
+  head?: string;
 }
 
 export interface PreparedReviewRound {
@@ -415,6 +570,7 @@ export function prepareReviewRoundFinalization(
 
   const envelope = consolidate(claudeResult, codexResult, input.sessionId);
   envelope.round = input.round;
+  envelope.head = input.head;
 
   const sessionState = input.sessionMode
     ? {
