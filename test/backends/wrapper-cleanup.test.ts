@@ -63,15 +63,17 @@ test("cleanup preserves unrelated trash entries and their contents", async () =>
   expect(await Bun.file(join(earlier, "keep")).text()).toBe("earlier result");
 });
 
-// A read-only populated run keeps the quarantine slot observable after exit.
+// A read-only subdirectory keeps the quarantine slot observable after exit.
 // Root can remove its contents despite the missing write permission.
 test.skipIf(process.getuid?.() === 0)("incomplete removals allocate distinct quarantine directories", async () => {
   await mkdir(trash, { mode: 0o700 });
   const slots = [];
   for (let i = 0; i < 2; i++) {
     await mkdir(run, { mode: 0o700 });
-    await Bun.write(join(run, "result"), "done");
-    const directory = await open(run, "r");
+    const output = join(run, "output");
+    await mkdir(output, { mode: 0o700 });
+    await Bun.write(join(output, "result"), "done");
+    const directory = await open(output, "r");
     try {
       await directory.chmod(0o500);
       await runWrapper();
@@ -90,13 +92,13 @@ test.skipIf(process.getuid?.() === 0)("incomplete removals allocate distinct qua
   expect(slots[1]).not.toBe(slots[0]);
 });
 
-test.each([false, true])("cleanup retains the run when trash was absent at startup (created later: %s)", async (createdLater) => {
+test.each(["still missing", "created later"])("cleanup retains the run when trash was absent at startup: %s", async (state) => {
   await mkdir(run, { mode: 0o700 });
   const marker = join(run, "keep");
   await Bun.write(marker, "keep");
-  const stderr = await runWrapper(createdLater ? ["/bin/mkdir", "-m", "700", trash] : undefined);
+  const stderr = await runWrapper(state === "created later" ? ["/bin/mkdir", "-m", "700", trash] : undefined);
 
   expect(await Bun.file(marker).text()).toBe("keep");
   expect(stderr).toMatch(/^wux-review: .*cleanup/m);
-  if (createdLater) expect(await readdir(trash)).toEqual([]);
+  if (state === "created later") expect(await readdir(trash)).toEqual([]);
 });
