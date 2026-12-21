@@ -172,22 +172,7 @@ async function listHistoricComments(
       if (reviewer === undefined) {
         throw historicCommentError(id, url, `unknown reviewer marker: ${firstLine || "(empty)"}`);
       }
-      // Numbered marker wins. Pre-numbering comments fall back to their visible
-      // header, or round 1 if even that old header had no number. Taking the max
-      // later means a legacy Claude+Codex pair counts as one round, not two.
-      const pointerOffset = SUPERSEDED.test(lines[1] ?? "") ? 1 : 0;
-      const roundKey = lines[1 + pointerOffset];
-      const markerRound = roundKey?.match(/^<!-- dual-review:round=(\d+) -->$/)?.[1];
-      if (roundKey?.startsWith(ROUND_MARKER_PREFIX) === true && markerRound === undefined) {
-        throw historicCommentError(id, url, `invalid round key: ${roundKey}`);
-      }
-      const headerRound = lines[2 + pointerOffset]
-        ?.match(/^\*\*Dual-review \((claude|codex)\) — round (\d+)\b/);
-      const legacyRound = headerRound?.[1] === reviewer ? headerRound[2] : undefined;
-      const round = Number(markerRound ?? legacyRound ?? "1");
-      if (!Number.isSafeInteger(round) || round < 1) {
-        throw historicCommentError(id, url, `round is out of range: ${markerRound ?? legacyRound}`);
-      }
+      const round = commentRound(lines, reviewer, id, url);
       comments.push({ id, url, body, reviewer, round });
     } catch (err) {
       if (err instanceof WuxReviewError) throw err;
@@ -195,6 +180,26 @@ async function listHistoricComments(
     }
   }
   return comments;
+}
+
+function commentRound(lines: string[], reviewer: ReviewerName, id: string, url: string): number {
+  // Numbered marker wins. Pre-numbering comments fall back to their visible
+  // header, or round 1 if even that old header had no number. Taking the max
+  // later means a legacy Claude+Codex pair counts as one round, not two.
+  const pointerOffset = SUPERSEDED.test(lines[1] ?? "") ? 1 : 0;
+  const roundKey = lines[1 + pointerOffset];
+  const markerRound = roundKey?.match(/^<!-- dual-review:round=(\d+) -->$/)?.[1];
+  if (roundKey?.startsWith(ROUND_MARKER_PREFIX) === true && markerRound === undefined) {
+    throw historicCommentError(id, url, `invalid round key: ${roundKey}`);
+  }
+  const headerRound = lines[2 + pointerOffset]
+    ?.match(/^\*\*Dual-review \((claude|codex)\) — round (\d+)\b/);
+  const legacyRound = headerRound?.[1] === reviewer ? headerRound[2] : undefined;
+  const round = Number(markerRound ?? legacyRound ?? "1");
+  if (!Number.isSafeInteger(round) || round < 1) {
+    throw historicCommentError(id, url, `round is out of range: ${markerRound ?? legacyRound}`);
+  }
+  return round;
 }
 
 async function pointOlderComments(
@@ -214,12 +219,18 @@ async function pointOlderComments(
       // Read the JSON object so gh's output newline stays outside the body.
       const freshBody: unknown = JSON.parse(await capture(run, ["gh", "api", endpoint]))?.body;
       const marker = markerFor(reviewer);
-      if (typeof freshBody !== "string" || freshBody.split(/\r?\n/, 1)[0] !== marker) {
+      if (typeof freshBody !== "string") throw new WuxReviewError("fresh comment body is unreadable");
+      const freshLines = freshBody.split(/\r?\n/);
+      if (freshLines[0] !== marker) {
         throw new WuxReviewError("fresh comment is missing its reviewer marker");
       }
+      const freshRound = commentRound(freshLines, reviewer, comment.id, comment.url);
+      if (freshRound !== comment.round || freshRound >= round) {
+        throw new WuxReviewError(`expected older round ${comment.round}, found ${freshRound} before posting pointer to round ${round}`);
+      }
+      if (SUPERSEDED.test(freshLines[1] ?? "")) continue;
       const rest = freshBody.slice(marker.length);
       const eol = rest.startsWith("\r\n") ? "\r\n" : "\n";
-      if (SUPERSEDED.test(rest.slice(eol.length))) continue;
       const body = `${marker}${eol}> Superseded by round ${round}: ${url}${rest}`;
       await capture(run, [
         "gh", "api", "-X", "PATCH", endpoint,
