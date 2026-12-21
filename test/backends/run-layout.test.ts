@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
 import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,6 +32,25 @@ describe("PR1 run layout", () => {
     for (const createdMs of [-1, 1.5]) {
       await expect(createRunDirectory({ stateDir, createdMs, kind: "claude", deadlineMs: 2, legMaxMs: 1 })).rejects.toThrow();
       expect(await readdir(root)).toEqual([".trash"]);
+    }
+  });
+
+  test("creation identity still governs cleanup when subsequent stat results disagree", async () => {
+    const stateDir = await stateRoot();
+    const run = await createRunDirectory({ stateDir, createdMs: 1, kind: "claude", deadlineMs: 2, legMaxMs: 1 });
+    const actual = fs.lstat;
+    const original = await actual(run.path);
+    // Simulate a stale identity reading without substituting any filesystem entry.
+    const changed = spyOn(fs, "lstat").mockImplementation((async (path, options) => {
+      const result = await actual(path, options);
+      if (result.dev === original.dev && result.ino === original.ino) result.ino += 1;
+      return result;
+    }) as typeof fs.lstat);
+    try {
+      await run.cleanup();
+      expect(await readdir(runsTrashRoot({ stateDir }))).toHaveLength(1);
+    } finally {
+      changed.mockRestore();
     }
   });
 
