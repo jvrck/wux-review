@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
 import { lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -21,7 +21,18 @@ const CLAUDE_STREAM = JSON.stringify({
   is_error: false,
   result: REPORT,
 });
-const CODEX_HOME_ROOT = codexHomeRoot();
+let stateDir: string;
+let previousStateDir: string | undefined;
+beforeEach(async () => {
+  stateDir = await mkdtemp(join(tmpdir(), "wuxr-recovery-state-"));
+  previousStateDir = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = stateDir;
+});
+afterEach(async () => {
+  if (previousStateDir === undefined) delete process.env.XDG_STATE_HOME;
+  else process.env.XDG_STATE_HOME = previousStateDir;
+  await rm(stateDir, { recursive: true, force: true });
+});
 
 function recoveryHarness(options: {
   taintReviewer?: "claude" | "codex";
@@ -927,7 +938,7 @@ describe("observable parent recovery", () => {
       `${h.evidence.codex.transientBase}-prompt.md`,
     ];
     const preparedOutput = "/tmp/recovery/prepared-codex-output.txt";
-    const preparedHome = join(CODEX_HOME_ROOT, "wuxr-codex-home-AbC123");
+    const preparedHome = join(codexHomeRoot(), "wuxr-codex-home-AbC123");
     h.files.set(
       `${h.evidence.codex.transientBase}-observable-prepared-cleanup.json`,
       `${JSON.stringify({
@@ -1188,7 +1199,7 @@ describe("observable parent recovery", () => {
     const h = recoveryHarness();
     const promptPath = "/tmp/recovery/recover-review-r1-codex-prompt.md";
     const outputPath = "/tmp/recovery/recover-review-r1-codex-last.txt";
-    const cleanupDir = join(CODEX_HOME_ROOT, "wuxr-codex-home-DeF456");
+    const cleanupDir = join(codexHomeRoot(), "wuxr-codex-home-DeF456");
     Object.assign(h.evidence.codex, {
       cleanupFiles: [promptPath, outputPath],
       cleanupDir,
@@ -1304,7 +1315,7 @@ describe("observable parent recovery", () => {
     });
     const promptPath = "/tmp/recovery/shared-codex-prompt.md";
     const outputPath = "/tmp/recovery/shared-codex-last.txt";
-    const cleanupDir = join(CODEX_HOME_ROOT, "wuxr-codex-home-GhI789");
+    const cleanupDir = join(codexHomeRoot(), "wuxr-codex-home-GhI789");
     for (const entry of [h.evidence.codex, h.codexRetry!]) {
       Object.assign(entry, {
         cleanupFiles: [promptPath, outputPath],
