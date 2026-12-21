@@ -201,6 +201,14 @@ describe("postToPr", () => {
     expect(calls.filter((call) => call.includes("-X"))).toHaveLength(0);
   });
 
+  test("a legacy header naming the other reviewer leaves the comment at round one", async () => {
+    const comment = legacyHistoric("claude", 7);
+    comment.body = comment.body.replace("Dual-review (claude)", "Dual-review (codex)");
+    const { run } = harness({ comments: [comment] });
+    const posted = await postToPr(42, { ...ENV }, run);
+    expect(posted.map((leg) => leg.round)).toEqual([2, 2]);
+  });
+
   test("a quoted header in legacy findings cannot set the next round", async () => {
     const comment = legacyHistoric("codex", 7);
     comment.body = "<!-- dual-review:codex -->\n\n## Prior verdict\n\nQuoted report follows\n" + comment.body.split("\n")[2];
