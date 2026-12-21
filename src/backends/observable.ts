@@ -1,4 +1,4 @@
-import { appendFile, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -25,7 +25,11 @@ import {
   machineStreamChunkRecord,
   type ParsedMachineEvent,
 } from "./observable-events";
-import { codexHomeRoot } from "./codex-home";
+import {
+  cleanupTrashDirectory,
+  removeOwnedDir,
+  validateCleanupDirectory,
+} from "./run-layout";
 
 const WUX_COMMAND_TIMEOUT_MS = 30 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 1000;
@@ -106,7 +110,7 @@ export interface ObservableLegInput {
   outputPath?: string;
   cleanupFiles?: string[];
   cleanupDir?: string;
-  recordPrepared?: () => void | Promise<void>;
+  recordPrepared?: (cleanupDir?: string) => void | Promise<void>;
   recordEvidence?: (evidence: LegExecutionEvidence) => void | Promise<void>;
   signal?: AbortSignal;
 }
@@ -197,7 +201,17 @@ export function defaultObservableDeps(run: ObservableRun): ObservableAdapterDeps
   return {
     run,
     mkdir: (path) => mkdir(path, { recursive: true }).then(() => undefined),
-    rm: (path) => rm(path, { recursive: true, force: true }).then(() => undefined),
+    rm: async (path) => {
+      try {
+        if ((await lstat(path)).isDirectory()) {
+          throw new Error("observable adapter rm refuses directories");
+        }
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+      }
+      await rm(path, { force: true });
+    },
     writeFile: (path, content) => Bun.write(path, content).then(() => undefined),
     writePrivateFile: (path, content) => writeFile(path, content, {
       encoding: "utf8",
@@ -559,12 +573,14 @@ export function buildObservableWrapperScript(paths: {
   recoveryOutputPath?: string;
   cleanupFiles?: string[];
   cleanupDir?: string;
+  cleanupTrashDir?: string;
 }): string {
   const redir = paths.stdinPath === undefined ? "< /dev/null" : `< ${shq(paths.stdinPath)}`;
   const command = paths.envPath === undefined
     ? '"${__a[@]}"'
     : '/usr/bin/env -i "${__e[@]}" "${__a[@]}"';
-  const invoke = command + " " + redir + " > " + shq(paths.stdoutPath) + " 2> " + shq(paths.stderrPath);
+  const invoke = command + " " + redir + " > " + shq(paths.stdoutPath) + " 2> " + shq(paths.stderrPath)
+    + (paths.cleanupDir === undefined ? "" : " 9<&-");
   // Wrapper mechanics must not depend on the reviewer's PATH. The direct path
   // accepts an absolute reviewer argv under a deliberately restricted PATH, so
   // observable mode must still be able to sleep and atomically publish markers.
@@ -624,6 +640,53 @@ export function buildObservableWrapperScript(paths: {
         `  ${helper} mv ${shq(`${paths.recoveryOutputPath}.tmp`)} ${shq(paths.recoveryOutputPath)}`,
         "fi",
       ];
+  // Wux launches this Bash wrapper locally. Both stat variants inspect the
+  // entry itself by default, including its type, without following a final link.
+  const statFormat = process.platform === "darwin" ? "-f '%HT:%u:%d:%i'" : "-c '%F:%u:%d:%i'";
+  const statDevice = process.platform === "darwin" ? "-f %d" : "-c %d";
+  const cleanupRun = paths.cleanupDir === undefined ? [] : [
+    `__dir_id() { LC_ALL=C ${helper} stat ${statFormat} -- "$1" 2>/dev/null; }`,
+    `__run=${shq(paths.cleanupDir)}`,
+    `__trash=${shq(paths.cleanupTrashDir ?? dirname(paths.cleanupDir))}`,
+    '__run_id=$(__dir_id "$__run")',
+    // Open "." from inside the checked directory. Opening the original pathname
+    // as a file could block if it became a FIFO. The fixed fd works in Bash 3.2.
+    'case "$__run_id" in [Dd]irectory:"$EUID":*)',
+    '  if pushd -- "$__run" >/dev/null; then',
+    '    if ! exec 9<. || [ "$(__dir_id .)" != "$__run_id" ]; then __run_id=; fi',
+    '    popd >/dev/null || exit 126',
+    '  else __run_id=; fi',
+    'esac',
+    '__trash_id=$(__dir_id "$__trash")',
+    '__remove_run() (',
+    '  if [ -x "${__run%/*}" ] && [ ! -e "$__run" ] && [ ! -L "$__run" ]; then return 0; fi',
+    '  case "$__run_id" in [Dd]irectory:"$EUID":*) ;; *) return 1 ;; esac',
+    paths.cleanupTrashDir === undefined
+      // A legacy temporary cwd may have a system-owned parent.
+      ? '  case "$__trash_id" in [Dd]irectory:*) ;; *) return 1 ;; esac'
+      : '  case "$__trash_id" in [Dd]irectory:"$EUID":*) ;; *) return 1 ;; esac',
+    '  [ "$(__dir_id "$__trash")" = "$__trash_id" ] && cd -P -- "$__trash" || return 1',
+    '  [ "$(__dir_id .)" = "$__trash_id" ] || return 1',
+    `  __slot=$(${helper} mktemp -d ./wrapper-XXXXXXXX) || return 1`,
+    '  __slot_path="$PWD/${__slot#./}"',
+    '  (',
+    '    [ ! -L "$__slot" ] && cd -P -- "$__slot" || return 1',
+    '    [ "$PWD" = "$__slot_path" ] && [ "$(__dir_id ..)" = "$__trash_id" ] || return 1',
+    // A cross-device mv may copy and delete instead of renaming. Only use
+    // the same filesystem, including for an older temporary cwd.
+    `    __source_dev=$(LC_ALL=C ${helper} stat ${statDevice} -- "$__run") || return 1`,
+    `    __slot_dev=$(LC_ALL=C ${helper} stat ${statDevice} -- .) || return 1`,
+    '    [ "$__source_dev" = "$__slot_dev" ] || return 1',
+    // mv into the fresh directory. From here on, use the pinned working
+    // directory so replacing an ancestor cannot redirect the verification or rm.
+    `    ${helper} mv -- "$__run" . || return 1`,
+    '    __moved="./${__run##*/}"',
+    '    [ "$(__dir_id "$__moved")" = "$__run_id" ] || return 1',
+    `    ${helper} rm -rf -- "$__moved"`,
+    '  ) || { printf "wux-review: leaving cleanup slot %s/%s\\n" "$__trash" "$__slot" >&2; return 1; }',
+    `  ${helper} rmdir -- "$__slot"`,
+    ')',
+  ];
   const cleanup = paths.cleanupDir === undefined && (paths.cleanupFiles?.length ?? 0) === 0
     ? []
     : [
@@ -636,9 +699,9 @@ export function buildObservableWrapperScript(paths: {
               `  if kill -0 -- ${Math.max(1, Math.floor(paths.parentPid))} 2>/dev/null; then return; fi`,
             ]),
         ...(paths.cleanupFiles ?? []).map((path) => `  ${helper} rm -f -- ${shq(path)}`),
-        ...(paths.cleanupDir === undefined
-          ? []
-          : [`  ${helper} rm -rf -- ${shq(paths.cleanupDir)}`]),
+        ...(paths.cleanupDir === undefined ? [] : [
+          '  __remove_run || printf "wux-review: could not verify or finish cleanup for %s\\n" "$__run" >&2',
+        ]),
         "}",
         "trap __cleanup_observable EXIT",
       ];
@@ -699,6 +762,7 @@ export function buildObservableWrapperScript(paths: {
   return [
     "#!/usr/bin/env bash",
     "set -uo pipefail",
+    ...cleanupRun,
     "__waits=0",
     `while [ ! -s ${shq(paths.readyPath)} ]; do`,
     `  if [ ! -e ${shq(paths.argsPath)} ]; then exit 125; fi`,
@@ -848,7 +912,7 @@ export async function runObservableLeg(
     // The parent journal must own this exact attempt before any launchable
     // bootstrap is published. Cleanup metadata is already durable here, so a
     // crash after the checkpoint but before Wux launch is safely reclaimable.
-    await input.recordPrepared?.();
+    await input.recordPrepared?.(input.cleanupDir);
     await deps.writeFile(argsPath, encodeNulRecords(input.argv));
     await deps.writePrivateFile(envPath, serializeEnvironment(input.env));
     if (input.stdin !== undefined) {
@@ -873,6 +937,9 @@ export async function runObservableLeg(
         recoveryOutputPath: input.outputPath === undefined ? undefined : recoveryOutputPath,
         cleanupFiles: input.cleanupFiles,
         cleanupDir: input.cleanupDir,
+        cleanupTrashDir: input.cleanupDir === undefined
+          ? undefined
+          : cleanupTrashDirectory(input.cleanupDir),
         releaseAckToken: resultId,
         parentPid: process.pid,
       }),
@@ -1773,10 +1840,11 @@ export async function discardPreparedObservableLeg(
     ...overrides,
   };
   const base = tempPathBase(deps.tmpDir, childName);
-  const cleanupPaths = preparedTransientPathsForBase(
+  const cleanupFiles = preparedTransientPathsForBase(
     base,
     reviewer === "codex" && observableRetryAttempt(childName) === undefined,
   );
+  let cleanupDirectory: string | undefined;
   let cleanupMetadataError: unknown;
   const rawCleanup = await deps.readFile(
     `${base}-observable-prepared-cleanup.json`,
@@ -1794,10 +1862,8 @@ export async function discardPreparedObservableLeg(
         parsed.data.cleanupDir,
         deps.tmpDir,
       );
-      cleanupPaths.push(...parsed.data.cleanupFiles);
-      if (parsed.data.cleanupDir !== undefined) {
-        cleanupPaths.push(parsed.data.cleanupDir);
-      }
+      cleanupFiles.push(...parsed.data.cleanupFiles);
+      cleanupDirectory = parsed.data.cleanupDir;
     } catch (error) {
       cleanupMetadataError = error instanceof WuxReviewError
         ? error
@@ -1815,7 +1881,7 @@ export async function discardPreparedObservableLeg(
   // survive: it may be the only record of an isolated home outside this base.
   await stopOwnedChild({ deps, childName });
   if (cleanupMetadataError !== undefined) throw cleanupMetadataError;
-  await cleanupTransient(deps, [...new Set(cleanupPaths)]);
+  await cleanupTransient(deps, [...new Set(cleanupFiles)], cleanupDirectory);
 }
 
 function assertReconcilableIdentity(
@@ -2388,10 +2454,14 @@ function isWuxRunAlreadyGone(detail: string): boolean {
 
 async function cleanupTransient(
   deps: ObservableAdapterDeps,
-  paths: string[],
+  files: string[],
+  directory?: string,
 ): Promise<void> {
   try {
-    await Promise.all(paths.map((path) => deps.rm(path)));
+    await Promise.all([
+      ...files.map((path) => deps.rm(path)),
+      ...(directory === undefined ? [] : [removeOwnedDir(directory)]),
+    ]);
   } catch (error) {
     throw new WuxReviewError(`observable transient cleanup failed: ${errorDetail(error)}`);
   }
@@ -2995,32 +3065,9 @@ export function validateObservableCleanup(
       throw new WuxReviewError(`unsafe observable cleanup file: ${JSON.stringify(path)}`);
     }
   }
-  if (dir !== undefined && !isValidCodexCleanupDir(dir)) {
+  if (dir !== undefined && !validateCleanupDirectory(dir)) {
     throw new WuxReviewError(`unsafe observable cleanup directory: ${JSON.stringify(dir)}`);
   }
-}
-
-function isValidCodexCleanupDir(dir: string): boolean {
-  if (!isAbsolute(dir) || dir === "/") return false;
-  const root = resolve(codexHomeRoot());
-  const candidate = resolve(dir);
-  const name = basename(candidate);
-  if (dirname(candidate) === root && name.startsWith("wuxr-codex-home-")) {
-    return true;
-  }
-  const home = dirname(candidate);
-  return (
-    name.startsWith("wuxr-reviewer-cwd-")
-    && dirname(home) === root
-    && basename(home).startsWith("wuxr-codex-home-")
-  ) || (
-    // Claude still creates its independently-isolated cwd under tmpdir(). This
-    // is the only production non-Codex-home cleanup shape; accepting the exact
-    // direct child prefix preserves interruption cleanup without admitting a
-    // temp CODEX_HOME or arbitrary temporary path.
-    dirname(candidate) === resolve(tmpdir())
-    && name.startsWith("wuxr-reviewer-cwd-")
-  );
 }
 
 function shq(path: string): string {

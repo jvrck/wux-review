@@ -6,15 +6,41 @@ The reviewer execution boundary, auth-preserving containment decisions, and
 adversarial verification are documented in the
 [reviewer threat model](./reviewer-threat-model.md).
 
-## Codex reviewer state
+## Reviewer run state
 
-Each Codex review leg gets a fresh mode-`0700` `CODEX_HOME` under
-`${XDG_STATE_HOME:-~/.local/state}/wux-review/codex-homes/`; relative XDG state
-paths are ignored. The root is verified as a real, current-user-owned directory
-and is mode `0700`; homes are removed at normal completion and stale real home
-directories older than 24 hours are pruned best-effort at the next Codex-leg
-start. This location is outside the system temporary directory so Codex 0.162+
-can create its read-only sandbox helpers.
+Each reviewer leg gets a fresh mode-`0700` directory under
+`${XDG_STATE_HOME:-~/.local/state}/wux-review/runs/`. The parent writes its
+small `run.json` record before starting the child. Claude uses `run/cwd`; Codex
+uses both `run/cwd` and `run/home` as its throwaway `CODEX_HOME`. The
+`wux-review`, `runs`, and `runs/.trash` directories are verified as real,
+current-user-owned mode-`0700` directories before use. Relative XDG state paths
+are ignored.
+
+The parent records the owner, device and inode of each run at creation. During
+cleanup it reserves a private directory in `runs/.trash`, moves the run into it,
+and compares the moved directory with both the original and the pre-move
+identity. For a legacy Codex path it first checks that the legacy homes root
+and any enclosing home are real directories owned by the current user. A
+mismatch leaves the entry in place or in trash. A failed removal leaves a
+diagnostic naming the retained slot. A retry reports a matching slot that
+still exists. A teardown warning leaves the review result intact.
+
+The observable wrapper holds the run directory open from startup through exit.
+The reviewer child receives no copy of that descriptor. The parent-side
+creation record is a device/inode/owner snapshot: unlike the wrapper descriptor,
+it cannot distinguish a directory recreated with identical metadata. Both
+cleanup paths also have a window between their last identity check and
+recursive removal during which another process with the same permissions can
+replace the entry. Avoid modifying run and trash directories during cleanup.
+
+**Manual cleanup.** Retained trash slots and orphaned Codex homes can contain
+copied credentials, including `auth.json`. There is no automatic pruning. Use
+the same state home as the affected run. Stop its reviewer and reconcile the
+interrupted round before inspecting leftovers. Check that the exact entry and
+its parents are real directories you own in the expected runs, trash or legacy
+Codex homes directory, and that no reviewer or pending round still needs it.
+Remove only that verified entry. If ownership or use is unclear, leave it for
+inspection. Keep credential contents out of diagnostics.
 
 Codex evidence is fail-closed in both direct and observable execution. An
 `error` or `turn.failed` machine event, a sandbox-start failure, an unclassified
