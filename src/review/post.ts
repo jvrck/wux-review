@@ -223,8 +223,9 @@ async function pointOlderComments(
     if (comment.reviewer !== reviewer || comment.round >= round || SUPERSEDED.test(pointerLine)) continue;
     const endpoint = `repos/${repo}/issues/comments/${comment.id}`;
     try {
-      // Read the JSON object so gh's output newline stays outside the body.
-      const freshBody: unknown = JSON.parse(await capture(run, ["gh", "api", endpoint]))?.body;
+      // A jq string is raw even under forced colour. JSON encoding keeps the
+      // body's line endings distinct from gh's output newline.
+      const freshBody: unknown = JSON.parse(await capture(run, ["gh", "api", endpoint, "--jq", "{body} | @json"]))?.body;
       const marker = markerFor(reviewer);
       if (typeof freshBody !== "string") throw new WuxReviewError("fresh comment body is unreadable");
       const freshLines = freshBody.split(/\r?\n/);
