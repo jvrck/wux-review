@@ -217,6 +217,35 @@ describe("postToPr", () => {
     expect(results.map((result) => result.round)).toEqual([5, 5]);
   });
 
+  test("forced gh colour preserves the round and the older comment's pointer", async () => {
+    const comment = historic("claude", 4, "111");
+    const fake = harness({ comments: [comment] });
+    const run: Run = async (cmd) => {
+      const result = await fake.run(cmd);
+      if (cmd.includes("-X") || cmd[1] !== "api") return result;
+      // gh prints jq string results raw, but can colour ordinary JSON even
+      // over a pipe. Exercise that distinction in a child with forced colour.
+      const fakeGh = `
+        for arg do
+          if [ "$arg" = "--jq" ]; then cat; exit; fi
+        done
+        if [ "$CLICOLOR_FORCE" = 1 ]; then printf '\\033[32m'; fi
+        cat
+        if [ "$CLICOLOR_FORCE" = 1 ]; then printf '\\033[0m'; fi
+      `;
+      const child = Bun.spawnSync(["/bin/sh", "-c", fakeGh, ...cmd], {
+        env: { ...process.env, CLICOLOR_FORCE: "1" },
+        stdin: Buffer.from(result.stdout),
+      });
+      return { code: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
+    };
+    const posted = await postToPr(42, { ...ENV }, run);
+    expect(posted.map((leg) => leg.round)).toEqual([5, 5]);
+    const patches = findAll(fake.calls, "PATCH");
+    expect(patches).toHaveLength(1);
+    expect(bodyArg(patches[0]!)).toContain("> Superseded by round 5: https://github.test/comments/new-claude");
+  });
+
   test("reads and supersedes a CRLF historic comment without changing its other bytes", async () => {
     const comment = historic("claude", 1, "crlf");
     comment.body = comment.body.replaceAll("\n", "\r\n");
