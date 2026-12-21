@@ -671,6 +671,18 @@ async function readBoundedCodexConfig(path: string): Promise<CodexConfigRead> {
   }
 }
 
+async function cleanupWithWarning(
+  path: string,
+  cleanup: () => Promise<void>,
+  warn: (message: string) => void,
+): Promise<void> {
+  try {
+    await cleanup();
+  } catch (error) {
+    warn(`wux-review: cleanup failed for ${JSON.stringify(path)}: ${errorDetail(error)}`);
+  }
+}
+
 // Build an isolated CODEX_HOME for one Codex leg. auth.json remains an
 // independent mode-0600 copy, while config.toml and <name>.config.toml layers are
 // reduced to model/provider selection only. No shared-home fallback is safe:
@@ -693,9 +705,7 @@ export async function prepareIsolatedCodexHome(budget?: RunBudget): Promise<Code
     );
   }
   const home = run.home!;
-  const cleanup = async () => {
-    await run.cleanup().catch(() => undefined);
-  };
+  const cleanup = run.cleanup;
   try {
     let copiedAuth = false;
     const providerAuthEnvVars: string[] = [];
@@ -766,7 +776,7 @@ export async function prepareIsolatedCodexHome(budget?: RunBudget): Promise<Code
       reviewerCwdPath: run.cwd,
     };
   } catch (error) {
-    await cleanup();
+    await cleanupWithWarning(run.path, cleanup, (message) => process.stderr.write(message + "\n"));
     if (error instanceof WuxReviewError) throw error;
     throw new WuxReviewError(
       `codex reviewer: cannot prepare secure per-leg CODEX_HOME: ${errorDetail(error)}`,
@@ -985,8 +995,8 @@ export function createClaudeHeadlessBackend(overrides: Partial<HeadlessBackendDe
       const wrapperOwnsInterruptedCleanup = opts.direct !== true
         && observableCleanupTransferred;
       if (!wrapperOwnsInterruptedCleanup) {
-        await reviewerCwd?.cleanup();
-        await deps.rm(promptPath);
+        if (reviewerCwd) await cleanupWithWarning(reviewerCwd.observableCleanupPath ?? reviewerCwd.path, reviewerCwd.cleanup, deps.warn);
+        await cleanupWithWarning(promptPath, () => deps.rm(promptPath), deps.warn);
       }
     }
   };
@@ -1279,8 +1289,8 @@ export function createCodexHeadlessBackend(overrides: Partial<HeadlessBackendDep
           && observableCleanupTransferred
           && cleanupPath !== undefined;
         if (!wrapperOwnsInterruptedCleanup) {
-          await reviewerCwd?.cleanup();
-          await home?.cleanup();
+          if (reviewerCwd) await cleanupWithWarning(reviewerCwd.observableCleanupPath ?? reviewerCwd.path, reviewerCwd.cleanup, deps.warn);
+          if (home) await cleanupWithWarning(home.observableCleanupPath ?? home.env.CODEX_HOME, home.cleanup, deps.warn);
         }
       }
     } finally {
@@ -1289,8 +1299,8 @@ export function createCodexHeadlessBackend(overrides: Partial<HeadlessBackendDep
       const wrapperOwnsInterruptedCleanup = opts.direct !== true
         && observableCleanupTransferred;
       if (!wrapperOwnsInterruptedCleanup) {
-        await deps.rm(promptPath);
-        await deps.rm(outPath);
+        await cleanupWithWarning(promptPath, () => deps.rm(promptPath), deps.warn);
+        await cleanupWithWarning(outPath, () => deps.rm(outPath), deps.warn);
       }
     }
   };
