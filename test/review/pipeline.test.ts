@@ -148,7 +148,7 @@ describe("runReview", () => {
     const run: Run = async (cmd) => {
       const key = cmd.join(" ");
       if (cmd[1] === "for-each-ref") return { code: 0, stdout: "origin\n", stderr: "" };
-      if (cmd[1] === "remote") return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
+      if (cmd.includes("get-url")) return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
       if (cmd[1] === "check-ref-format") return execRun(cmd);
       if (key === "env -u GH_REPO gh repo view --json url --jq .url") {
         return { code: 0, stdout: "https://github.com/example/default\n", stderr: "" };
@@ -274,7 +274,7 @@ describe("runReview", () => {
           run,
           getDiff: async (target) => {
             capturedTarget = target;
-            return { diff: "diff\n", files: ["x.ts"] };
+            return { diff: "diff\n", files: ["x.ts"], head: "b".repeat(40) };
           },
           runReviewers: async () => ({
             sessionId: "s",
@@ -320,7 +320,7 @@ describe("runReview", () => {
           run,
           getDiff: async (target) => {
             capturedTarget = target;
-            return { diff: "diff\n", files: ["x.ts"] };
+            return { diff: "diff\n", files: ["x.ts"], head: "b".repeat(40) };
           },
           runReviewers: async () => ({
             sessionId: "s",

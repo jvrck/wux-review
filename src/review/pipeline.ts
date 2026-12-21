@@ -396,21 +396,24 @@ async function acquireReviewDiff(input: ReviewInput, deps: ReviewDeps, waitMs?: 
     return result;
   };
   const result = deps.getDiff ? await deps.getDiff(target) : await defaultGetDiff(target, acquire, undefined, wait);
-  if (expectedHead !== undefined) {
-    if (!isObjectId(result.head)) {
-      const detail = result.head === undefined ? "missing head" : "invalid head SHA";
-      throw new WuxReviewError(`PR #${pr} diff has a ${detail}, expected ${expectedHead}`);
-    }
-    if (normalizeObjectId(result.head) !== expectedHead) {
-      throw new WuxReviewError(`PR #${pr} diff returned head ${result.head}, expected ${expectedHead}`);
-    }
-    return { ...result, head: expectedHead };
+  if (!isObjectId(result.head) || result.head.length !== 40) {
+    const detail = result.head === undefined ? "missing head" : "invalid head SHA";
+    const expected = expectedHead === undefined ? "a 40-hex SHA" : expectedHead;
+    throw new WuxReviewError(`PR #${pr} diff has a ${detail}, expected ${expected}`);
   }
-  return result;
+  const head = normalizeObjectId(result.head);
+  if (expectedHead !== undefined && head !== expectedHead) {
+    throw new WuxReviewError(`PR #${pr} diff returned head ${head}, expected ${expectedHead}`);
+  }
+  return { ...result, head };
 }
 
-async function validBranchName(name: string, run: Run): Promise<boolean> {
+async function validBranchName(name: string, run: Run, source: "pr" | "local"): Promise<boolean> {
   if (!name || /[\x00-\x20\x7f]/.test(name)) return false;
+  if (source === "pr") {
+    const ref = await run(["git", "check-ref-format", `refs/heads/${name}`]);
+    return ref.code === 0;
+  }
   const checked = await run(["git", "check-ref-format", "--branch", name]);
   return checked.code === 0 && checked.stdout === name + "\n";
 }
@@ -424,8 +427,14 @@ async function upstreamRepository(ref: string, run: Run): Promise<string | undef
   }
   const remote = upstream.stdout.replace(/\n$/, "");
   if (!remote || remote === ".") return undefined;
-  const result = await run(["git", "remote", "get-url", "--", remote]);
-  if (result.code !== 0) return undefined;
+  // A literal URL (including scp-style SSH) is not a named tracking remote.
+  if (/^(?:[a-z][a-z0-9+.-]*:\/\/|[^/:\s]+:.+)/i.test(remote)) return undefined;
+  const result = await run(["env", "LC_ALL=C", "LANGUAGE=C", "git", "remote", "get-url", "--", remote]);
+  if (result.code !== 0) {
+    const detail = result.stderr.replace(/\n$/, "");
+    if (detail === `error: No such remote '${remote}'`) return undefined;
+    throw new WuxReviewError(detail || `git remote get-url exited with status ${result.code}`);
+  }
   const url = result.stdout.replace(/\n$/, "");
   const match = /^(?:https?:\/\/|ssh:\/\/git@)([\w.-]+)\/([\w.-]+\/[\w.-]+)\/?$/i.exec(url)
     ?? /^git@([\w.-]+):([\w.-]+\/[\w.-]+)\/?$/i.exec(url);
@@ -457,7 +466,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
   if (
     typeof prHead.isCrossRepository !== "boolean"
     || typeof prHead.headRefName !== "string"
-    || !(await validBranchName(prHead.headRefName, run))
+    || !(await validBranchName(prHead.headRefName, run, "pr"))
   ) {
     throw new WuxReviewError(`PR #${pr}: could not read PR head metadata: invalid response from gh pr view`);
   }
@@ -498,7 +507,7 @@ async function resolveExpectedHead(pr: number, explicit: string | undefined, run
         return normalizeObjectId(localHead);
       }
     } else if (localBranch !== "HEAD") {
-      if (!localBranch.startsWith("refs/heads/") || !(await validBranchName(localBranch.slice("refs/heads/".length), run))) {
+      if (!localBranch.startsWith("refs/heads/") || !(await validBranchName(localBranch.slice("refs/heads/".length), run, "local"))) {
         throw new WuxReviewError(`PR #${pr}: could not read local branch: unexpected output ${JSON.stringify(localBranch)}`);
       }
     }

@@ -1287,7 +1287,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
         run: async (cmd) => {
           const key = cmd.join(" ");
           if (cmd[1] === "for-each-ref") return { code: 0, stdout: "origin\n", stderr: "" };
-          if (cmd[1] === "remote") return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
+          if (cmd.includes("get-url")) return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
           if (cmd[1] === "check-ref-format") return execRun(cmd);
           if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
             return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "release", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
@@ -1422,7 +1422,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
           run: async (cmd) => {
             const key = cmd.join(" ");
             if (cmd[1] === "for-each-ref") return { code: 0, stdout: "origin\n", stderr: "" };
-            if (cmd[1] === "remote") return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
+            if (cmd.includes("get-url")) return { code: 0, stdout: "git@github.com:example/checkout.git\n", stderr: "" };
             if (cmd[1] === "check-ref-format") return execRun(cmd);
             if (key === "gh pr view 42 --json isCrossRepository,headRefName,url") {
               return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName: "feature", url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
@@ -1462,7 +1462,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       if (key === "gh pr view 42 --json isCrossRepository,headRefName,url" || key === "gh pr view 42 --json isCrossRepository,headRefName") {
         return { code: 0, stdout: JSON.stringify({ isCrossRepository: false, headRefName, url: "https://github.com/example/checkout/pull/42" }), stderr: "" };
       }
-      if (cmd[0] !== "git") throw new Error(`unexpected command: ${key}`);
+      if (cmd[0] !== "git" && !cmd.includes("get-url")) throw new Error(`unexpected command: ${key}`);
       const result = await execRun(cmd, ...args);
       afterGit?.(cmd, result.stdout);
       return result;
@@ -1609,14 +1609,14 @@ esac
           if (cmd[0] === "gh") return { code: 0, stderr: "", stdout: JSON.stringify({
             isCrossRepository: false, headRefName: "main", url: parent + "/pull/42",
           }) };
-          if (cmd[0] === "env") return { code: 0, stderr: "", stdout: parent + "\n" };
+          if (cmd.includes("gh") && cmd[0] === "env") return { code: 0, stderr: "", stdout: parent + "\n" };
           return execRun(cmd, ...args);
         },
         getDiff: async (target) => {
           if (target.kind !== "pr") throw new Error("expected PR");
           fetched = true;
           targetHead = target.expectedHead;
-          return { diff: "diff\n", files: [] };
+          return { diff: "diff\n", files: [], head: "b".repeat(40) };
         },
         runReviewers: fakeReviewers([], []),
       });
@@ -1861,7 +1861,7 @@ esac
               isCrossRepository: false, headRefName: "main", url: `${selected}/pull/42`,
             }), stderr: "" };
           }
-          if (cmd[0] !== "git") throw new Error(`unexpected command: ${cmd.join(" ")}`);
+          if (cmd[0] !== "git" && !cmd.includes("get-url")) throw new Error(`unexpected command: ${cmd.join(" ")}`);
           return execRun(cmd);
         },
         getDiff: async (target) => {
