@@ -47,6 +47,13 @@ test("wrapper pins the run directory without lending its descriptor to the revie
   await runWrapper(["/bin/bash", "-c", probe + ' && [ ! /dev/fd/9 -ef "$1" ]', "_", run]);
 });
 
+test("already removed run exits quietly and leaves trash empty", async () => {
+  await mkdir(trash, { mode: 0o700 });
+  await mkdir(run, { mode: 0o700 });
+  expect(await runWrapper(["/bin/rmdir", run])).toBe("");
+  expect(await readdir(trash)).toEqual([]);
+});
+
 test("normal cleanup removes its populated run and leaves trash empty", async () => {
   await mkdir(trash, { mode: 0o700 });
   await mkdir(run, { mode: 0o700 });
