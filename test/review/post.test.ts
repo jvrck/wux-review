@@ -43,6 +43,7 @@ function harness(options: {
   failPost?: "claude" | "codex" | "both";
   emptyPostUrl?: "claude" | "codex" | "both";
   failPatchIds?: string[];
+  afterPost?: (reviewer: "claude" | "codex") => void;
 } = {}) {
   const calls: string[][] = [];
   const run: Run = async (cmd) => {
@@ -61,12 +62,17 @@ function harness(options: {
         return { code: 1, stdout: "", stderr: `${reviewer}: nested failure` };
       }
       if (options.emptyPostUrl === reviewer || options.emptyPostUrl === "both") return ok("\n");
+      options.afterPost?.(reviewer);
       return ok(`https://github.test/comments/new-${reviewer}\n`);
     }
     if (cmd.includes("PATCH")) {
       const id = cmd.find((arg) => arg.includes("/issues/comments/"))!.split("/").at(-1)!;
       if (options.failPatchIds?.includes(id)) return { code: 1, stdout: "", stderr: "pointer exploded" };
       return ok(`https://github.test/comments/${id}\n`);
+    }
+    if (cmd[1] === "api" && cmd.some((arg) => arg.includes("/issues/comments/")) && !cmd.includes("DELETE")) {
+      const comment = options.comments?.find((c) => cmd.includes(`repos/jvrck/wux-review/issues/comments/${c.id}`));
+      return comment ? ok(JSON.stringify({ body: comment.body })) : { code: 1, stdout: "", stderr: "comment unavailable" };
     }
     return ok("");
   };
@@ -112,6 +118,43 @@ describe("postToPr", () => {
     expect(bodyArg(claudePatch)).toBe(`body=<!-- dual-review:claude -->\n> Superseded by round 2: https://github.test/comments/new-claude\n${oldClaude.body.split("\n").slice(1).join("\n")}`);
     expect(bodyArg(codexPatch)).toBe(`body=<!-- dual-review:codex -->\n> Superseded by round 2: https://github.test/comments/new-codex\n${oldCodex.body.split("\n").slice(1).join("\n")}`);
     expect(results.every((r) => r.round === 2)).toBe(true);
+  });
+
+  test("pointer preserves an author's edit made during the new POST, including fresh line endings", async () => {
+    const comment = historic("claude", 1, "111");
+    const fresh = "<!-- dual-review:claude -->\r\n<!-- dual-review:round=1 -->\r\n\r\nEdited findings.  \r\n";
+    const { run, calls } = harness({
+      comments: [comment],
+      afterPost: (reviewer) => { if (reviewer === "claude") comment.body = fresh; },
+    });
+    await postToPr(42, { ...ENV }, run, () => AT);
+    const patches = findAll(calls, "PATCH");
+    expect(patches).toHaveLength(1);
+    expect(bodyArg(patches[0]!)).toBe("body=" + fresh.replace("\r\n", "\r\n> Superseded by round 2: https://github.test/comments/new-claude\r\n"));
+    const get = calls[calls.indexOf(patches[0]!) - 1]!;
+    expect(get).toContain("repos/jvrck/wux-review/issues/comments/111");
+    expect(get).not.toContain("PATCH");
+  });
+
+  test.each(["already pointed", "marker changed", "read failed"])("pointer skips a fresh comment when %s", async (reason) => {
+    const comment = historic("claude", 1, "111");
+    const comments = [comment];
+    const { run, calls } = harness({ comments, afterPost: (reviewer) => {
+      if (reviewer !== "claude") return;
+      if (reason === "already pointed") comment.body = comment.body.replace("\n", "\n> Superseded by round 2: previous\n");
+      if (reason === "marker changed") comment.body = comment.body.replace("dual-review:claude", "dual-review:codex");
+      if (reason === "read failed") comments.pop();
+    } });
+    const stderr: string[] = [];
+    const original = process.stderr.write;
+    process.stderr.write = ((chunk: string) => { stderr.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    try {
+      expect(await postToPr(42, { ...ENV }, run, () => AT)).toHaveLength(2);
+      expect(findAll(calls, "PATCH")).toHaveLength(0);
+      if (reason !== "already pointed") expect(stderr.join("")).toContain("could not mark claude comment 111 superseded");
+    } finally {
+      process.stderr.write = original;
+    }
   });
 
   test("PR history raises the posted round above the session round and updates the envelope", async () => {
