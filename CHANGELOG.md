@@ -17,7 +17,11 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
   mode-`0700` run directory under the state home. Its working directory (and
   Codex home, when used) live inside that run, which is removed only through
   the owned cleanup path. An interrupted observable wrapper now uses a fresh
-  trash directory and checks the run’s original identity before deleting it.
+  trash directory and holds the run directory open until exit. Parent cleanup
+  warns when removal fails. Retained trash slots and orphaned Codex homes may
+  contain copied credentials. Before manually removing an entry, stop its
+  reviewer, reconcile the round, and verify the exact directory and ownership
+  as described in [Security](docs/security.md).
 - Review commands, `check`, and `mcp` now pass through Git's diagnostics for
   dubious ownership and broken linked worktrees. They refuse non-git directories
   even when discovery stops at a filesystem boundary. If you run these commands
