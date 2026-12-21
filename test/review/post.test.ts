@@ -191,6 +191,22 @@ describe("postToPr", () => {
     expect(results.every((result) => result.round === 2)).toBe(true);
   });
 
+  test("a quoted header in legacy findings cannot set the next round", async () => {
+    const comment = legacyHistoric("codex", 7);
+    comment.body = "<!-- dual-review:codex -->\n\n## Prior verdict\n\nQuoted report follows\n" + comment.body.split("\n")[2];
+    const { run } = harness({ comments: [comment] });
+    const results = await postToPr(42, { ...ENV }, run, () => AT);
+    expect(results.map((result) => result.round)).toEqual([2, 2]);
+  });
+
+  test("a legacy header retains its fixed position relative to an existing pointer", async () => {
+    const comment = legacyHistoric("claude", 4);
+    comment.body = comment.body.replace("\n", "\n> Superseded by round 5: previous\n");
+    const { run } = harness({ comments: [comment] });
+    const results = await postToPr(42, { ...ENV }, run, () => AT);
+    expect(results.map((result) => result.round)).toEqual([5, 5]);
+  });
+
   test("reads and supersedes a CRLF historic comment without changing its other bytes", async () => {
     const comment = historic("claude", 1, "crlf");
     comment.body = comment.body.replaceAll("\n", "\r\n");
