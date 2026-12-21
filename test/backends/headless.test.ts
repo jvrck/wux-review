@@ -264,11 +264,9 @@ function harness(opts: Opts = {}) {
           : { observableCleanupPath: opts.observableCleanupPath }),
       };
     },
-    prepareReviewerCwd: async (parentDir) => {
+    prepareReviewerCwd: async () => {
       cwdPrepareCalls++;
-      const path = parentDir === undefined
-        ? REVIEWER_CWD
-        : `${parentDir}/wuxr-reviewer-cwd-AbC123`;
+      const path = REVIEWER_CWD;
       return {
         path,
         cleanup: async () => {

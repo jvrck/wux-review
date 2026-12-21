@@ -18,7 +18,6 @@ import {
   isClaudeResultEvent,
   MACHINE_RESULT_EVENT_LIMIT_BYTES,
 } from "./observable-events";
-import { codexHomeRoot } from "./codex-home";
 import { createRunDirectory } from "./run-layout";
 import type { CodexExecutionSignal } from "./observable-events";
 
@@ -412,7 +411,7 @@ export interface HeadlessBackendDeps {
   prepareCodexHome: (budget?: RunBudget) => Promise<CodexHome>;
   // A private per-leg working directory prevents project-instruction discovery
   // from falling back to a shared, attacker-plantable path under /tmp.
-  prepareReviewerCwd: (parentDir?: string, budget?: RunBudget) => Promise<ReviewerCwd>;
+  prepareReviewerCwd: (budget?: RunBudget) => Promise<ReviewerCwd>;
   // One-line operational notices (for example, retry progress). stderr in
   // production; captured in tests.
   warn: (message: string) => void;
@@ -785,7 +784,7 @@ export async function prepareIsolatedCodexHome(budget?: RunBudget): Promise<Code
 }
 
 export { codexHomeRoot } from "./codex-home";
-export async function prepareReviewerCwd(_parentDir?: string, budget?: RunBudget): Promise<ReviewerCwd> {
+export async function prepareReviewerCwd(budget?: RunBudget): Promise<ReviewerCwd> {
   try {
     const createdMs = budget?.createdMs ?? Date.now();
     const run = await createRunDirectory({
@@ -937,7 +936,7 @@ export function createClaudeHeadlessBackend(overrides: Partial<HeadlessBackendDe
       );
       deps.warn(timeoutStartMessage("claude", timeoutMs, promptBytes));
       const createdMs = Date.now();
-      reviewerCwd = await deps.prepareReviewerCwd(undefined, {
+      reviewerCwd = await deps.prepareReviewerCwd({
         kind: "claude",
         createdMs,
         deadlineMs: createdMs + timeoutMs + 10 * 60 * 1000,
@@ -1131,7 +1130,7 @@ export function createCodexHeadlessBackend(overrides: Partial<HeadlessBackendDep
         // fallback remains an injected unit-test seam for callers that provide
         // a synthetic home without a run layout.
         reviewerCwd = home?.reviewerCwdPath === undefined
-          ? await deps.prepareReviewerCwd(undefined, {
+          ? await deps.prepareReviewerCwd({
               kind: "codex",
               createdMs: Date.now(),
               deadlineMs: Date.now() + timeoutMs + 10 * 60 * 1000,
