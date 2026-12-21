@@ -38,6 +38,15 @@ async function runWrapper(argv = ["/usr/bin/true"]) {
   return stderr;
 }
 
+test("wrapper pins the run directory without lending its descriptor to the reviewer", async () => {
+  await mkdir(trash, { mode: 0o700 });
+  await mkdir(run, { mode: 0o700 });
+  const probe = process.platform === "darwin"
+    ? 'lsof -a -p "$PPID" -d 9 "$1" >/dev/null'
+    : '[ "/proc/$PPID/fd/9" -ef "$1" ]';
+  await runWrapper(["/bin/bash", "-c", probe + ' && [ ! /dev/fd/9 -ef "$1" ]', "_", run]);
+});
+
 test("normal cleanup removes its populated run and leaves trash empty", async () => {
   await mkdir(trash, { mode: 0o700 });
   await mkdir(run, { mode: 0o700 });
