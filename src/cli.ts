@@ -3,7 +3,7 @@ import { loadConfig as defaultLoadConfig, repoRoot } from "./review/config";
 import { resolveCheck, runCheck as defaultRunCheck } from "./review/check";
 import type { VerdictEnvelope } from "./review/consolidate";
 import { DEFAULT_LENSES, type Lens } from "./review/lenses";
-import { postToPr as defaultPostToPr, type PostResult } from "./review/post";
+import { postedVerdictMessage, postToPr as defaultPostToPr, type PostResult } from "./review/post";
 import { runReview } from "./review/pipeline";
 import {
   reconcileReview as defaultReconcileReview,
@@ -269,14 +269,7 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       // definitive "verdict posted (round N)" without polling the PR. It goes to
       // stderr, not stdout, so it never corrupts the machine-readable --json verdict.
       if (posted.length > 0) {
-        const round = posted[0]!.round;
-        const failures = posted.flatMap((result) => result.failures ?? []);
-        const legs = [
-          ...posted.map((p) => `${p.reviewer} ${p.url}`),
-          ...failures.map((failure) => `${failure.reviewer} failed: ${failure.error}`),
-        ].join(" · ");
-        const qualifier = failures.length === 0 ? "posted" : "partially posted";
-        process.stderr.write(`wux-review: verdict ${qualifier} (round ${round}) — ${legs}\n`);
+        process.stderr.write(`wux-review: ${postedVerdictMessage(posted)}\n`);
       }
     } catch (err) {
       const message = err instanceof WuxReviewError ? err.message : (err as Error).message;

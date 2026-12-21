@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { postToPr as defaultPostToPr } from "../../review/post";
+import { postedVerdictMessage, postToPr as defaultPostToPr } from "../../review/post";
 import { runReview } from "../../review/pipeline";
 import { renderJson } from "../../review/render";
 import type { McpDeps } from "../server";
@@ -40,9 +40,13 @@ export function registerReviewDiff(server: McpServer, deps: McpDeps): void {
         },
       );
 
+      const content = [{ type: "text" as const, text: renderJson(envelope) }];
       if (post_to_pr !== undefined) {
         try {
-          await (deps.postToPr ?? defaultPostToPr)(post_to_pr, envelope);
+          const posted = await (deps.postToPr ?? defaultPostToPr)(post_to_pr, envelope);
+          if (posted?.some((result) => result.failures?.length)) {
+            content.push({ type: "text", text: postedVerdictMessage(posted) });
+          }
         } catch (err) {
           // Additive: a PR-post failure does not fail the review. stderr is safe
           // (stdout is the JSON-RPC channel); this keeps parity with the CLI.
@@ -50,7 +54,7 @@ export function registerReviewDiff(server: McpServer, deps: McpDeps): void {
         }
       }
 
-      return { content: [{ type: "text" as const, text: renderJson(envelope) }] };
+      return { content };
     },
   );
 }

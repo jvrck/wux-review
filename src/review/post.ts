@@ -96,18 +96,25 @@ export async function postToPr(
     // Keep the caller's in-memory presentation aid aligned with the posted round.
     envelope.round = round;
   }
-  const status = REVIEWERS.map((reviewer) => {
-    const posted = results.find((result) => result.reviewer === reviewer);
-    return posted === undefined ? `${reviewer} failed: ${failures.get(reviewer)}` : `${reviewer} posted ${posted.url}`;
-  }).join("; ");
   if (results.length === 0) {
+    const status = REVIEWERS.map((reviewer) => `${reviewer} failed: ${failures.get(reviewer)}`).join("; ");
     throw new WuxReviewError(`all reviewer comments failed: ${status}`);
   }
   if (failures.size > 0) {
     results[0]!.failures = [...failures].map(([reviewer, error]) => ({ reviewer, error }));
-    process.stderr.write(`wux-review: --post-to-pr partial result: ${status}\n`);
   }
   return results;
+}
+
+// Both clients report the same posted URLs and per-reviewer failures.
+export function postedVerdictMessage(posted: PostResult[]): string {
+  const failures = posted.flatMap((result) => result.failures ?? []);
+  const legs = [
+    ...posted.map((result) => `${result.reviewer} ${result.url}`),
+    ...failures.map((failure) => `${failure.reviewer} failed: ${failure.error}`),
+  ].join(" · ");
+  const qualifier = failures.length === 0 ? "posted" : "partially posted";
+  return `verdict ${qualifier} (round ${posted[0]!.round}) — ${legs}`;
 }
 
 // Delete this viewer's pre-#62 `<!-- wux-review -->` comment(s), if any. The
