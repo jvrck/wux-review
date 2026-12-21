@@ -79,6 +79,22 @@ describe("PR1 run layout", () => {
     expect(await Bun.file(ancestor).text()).toBe("ordinary file");
   });
 
+  test.skipIf(process.getuid?.() === 0)("retry reports a retained slot after recursive removal fails", async () => {
+    const stateDir = await stateRoot();
+    const run = await createRunDirectory({ stateDir, createdMs: 1, kind: "codex", deadlineMs: 2, legMaxMs: 1 });
+    const dir = await fs.open(run.home!, "r");
+    try {
+      await writeFile(join(run.home!, "fixture"), "keep");
+      await dir.chmod(0o500);
+      await expect(run.cleanup()).rejects.toThrow();
+      await expect(removeOwnedDir(run.path, { stateDir })).rejects.toThrow("retained");
+      expect(await readdir(runsTrashRoot({ stateDir }))).toHaveLength(1);
+    } finally {
+      await dir.chmod(0o700);
+      await dir.close();
+    }
+  });
+
   test("T-runjson-present: creates a private per-leg run with a parent-written record", async () => {
     const stateDir = await stateRoot();
     const run = await createRunDirectory({
