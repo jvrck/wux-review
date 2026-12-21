@@ -25,6 +25,15 @@ afterEach(async () => {
 });
 
 describe("PR1 run layout", () => {
+  test("creation rejects invalid timestamps without allocating a run", async () => {
+    const stateDir = await stateRoot();
+    const root = await ensureRunsRoot({ stateDir });
+    for (const createdMs of [-1, 1.5]) {
+      await expect(createRunDirectory({ stateDir, createdMs, kind: "claude", deadlineMs: 2, legMaxMs: 1 })).rejects.toThrow();
+      expect(await readdir(root)).toEqual([".trash"]);
+    }
+  });
+
   test("T-runjson-present: creates a private per-leg run with a parent-written record", async () => {
     const stateDir = await stateRoot();
     const run = await createRunDirectory({
