@@ -1298,7 +1298,7 @@ describe("observable Wux adapter", () => {
       expect(await Bun.file(recoveryOutputPath).text()).toBe(REPORT);
       expect(await Bun.file(promptPath).exists()).toBe(false);
       expect(await Bun.file(outputPath).exists()).toBe(false);
-      expect(await Bun.file(cleanupDir).exists()).toBe(false);
+      await expect(lstat(cleanupDir)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -1329,7 +1329,7 @@ describe("observable Wux adapter", () => {
       }));
 
       expect(await Bun.spawn(["/bin/bash", scriptPath]).exited).toBe(0);
-      expect(await Bun.file(cleanupDir).exists()).toBe(false);
+      await expect(lstat(cleanupDir)).rejects.toMatchObject({ code: "ENOENT" });
       expect((await readdir(trash)).length).toBe(0);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -2736,7 +2736,7 @@ describe("prepareIsolatedCodexHome (real fs)", () => {
       });
       expect(home.diagnostics?.join(" ")).toContain("no auth route detected");
       await home.cleanup();
-      expect(await Bun.file(dir).exists()).toBe(false);
+      await expect(lstat(dir)).rejects.toMatchObject({ code: "ENOENT" });
     });
     await rm(src, { recursive: true, force: true });
   });
@@ -2768,8 +2768,8 @@ describe("prepareReviewerCwd (real fs)", () => {
     expect((await stat(second.path)).mode & 0o777).toBe(0o700);
     await first.cleanup();
     await second.cleanup();
-    expect(await Bun.file(first.path).exists()).toBe(false);
-    expect(await Bun.file(second.path).exists()).toBe(false);
+    await expect(lstat(first.path)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(second.path)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

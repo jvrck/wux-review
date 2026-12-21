@@ -144,7 +144,7 @@ test("T-prepared-cleanup-nondirectories: prepared cleanup keeps special entries 
           ? { code: 0, stdout: "[]", stderr: "", timedOut: false }
           : { code: 1, stdout: "", stderr: `run not found: ${childName}`, timedOut: false },
       });
-      expect(await Bun.file(ownedDirectory).exists()).toBe(false);
+      await expect(lstat(ownedDirectory)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await Bun.file(outsideFile).text()).toBe("keep");
       expect((await lstat(outsideDirectory)).isDirectory()).toBe(true);
       expect(warning).toHaveBeenCalledTimes(cleanupPaths.length);

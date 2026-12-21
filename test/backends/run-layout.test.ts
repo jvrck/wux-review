@@ -212,7 +212,7 @@ describe("PR1 run layout", () => {
     expect((await stat(marker)).isDirectory()).toBe(true);
 
     await removeOwnedDir(home, { stateDir, tempDir: tmpdir() });
-    expect(await Bun.file(home).exists()).toBe(false);
+    await expect(lstat(home)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   test("T-legacy-near-misses: L1/L2 cleanup accepts only exact generated names", () => {
@@ -249,7 +249,7 @@ describe("PR1 run layout", () => {
 
     await removeOwnedDir(run.path, { stateDir, tempDir: tmpdir() });
 
-    expect(await Bun.file(run.path).exists()).toBe(false);
+    await expect(lstat(run.path)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await Bun.file(outside).text()).toBe("keep");
   });
 
@@ -273,7 +273,7 @@ describe("PR1 run layout", () => {
       },
     });
 
-    expect(await Bun.file(run.path).exists()).toBe(false);
+    await expect(lstat(run.path)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await stat(outside)).isDirectory()).toBe(true);
   });
 
@@ -340,7 +340,7 @@ describe("PR1 run layout", () => {
 
     await removeOwnedDir(run.path, { stateDir, tempDir: tmpdir() });
 
-    expect(await Bun.file(run.path).exists()).toBe(false);
+    await expect(lstat(run.path)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   test("T-single-recursive-remover: only the owned remover contains recursive filesystem deletion", async () => {

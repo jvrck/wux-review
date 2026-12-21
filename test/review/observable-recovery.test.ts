@@ -1286,7 +1286,7 @@ describe("observable parent recovery", () => {
         run: h.run,
         observable: h.observable,
       })).resolves.toMatchObject({ verdict: "approve" });
-      expect(await Bun.file(ownedDirectory).exists()).toBe(false);
+      await expect(lstat(ownedDirectory)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
       await Promise.all(cleanupPaths.map((path) => rm(path, { force: true })));
