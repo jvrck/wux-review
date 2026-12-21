@@ -54,6 +54,20 @@ describe("PR1 run layout", () => {
     }
   });
 
+  test("cleanup reserves an empty private slot before the move", async () => {
+    const stateDir = await stateRoot();
+    const run = await createRunDirectory({ stateDir, createdMs: 1, kind: "claude", deadlineMs: 2, legMaxMs: 1 });
+    const trash = runsTrashRoot({ stateDir });
+    await removeOwnedDir(run.path, { stateDir, beforeRename: async () => {
+      const names = await readdir(trash);
+      expect(names).toHaveLength(1);
+      const slot = join(trash, names[0]!);
+      expect((await lstat(slot)).mode & 0o777).toBe(0o700);
+      expect(await readdir(slot)).toEqual([]);
+    } });
+    expect(await readdir(trash)).toEqual([]);
+  });
+
   test("T-runjson-present: creates a private per-leg run with a parent-written record", async () => {
     const stateDir = await stateRoot();
     const run = await createRunDirectory({
