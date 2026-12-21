@@ -378,6 +378,21 @@ function harness(opts: Opts = {}) {
   };
 }
 
+test.each(["claude", "codex"] as const)("%s cleanup warns with its path and preserves the reviewer outcome", async (kind) => {
+  for (const code of [0, 1]) {
+    const { deps, warns } = harness({ isolateCodexHome: true, runResult: { code, stderr: "reviewer failed" } });
+    const path = "/fixture/reviewer-run";
+    const cleanup = async () => { throw new Error("cleanup denied"); };
+    deps.prepareReviewerCwd = async () => ({ path, cleanup });
+    deps.prepareCodexHome = async () => ({ env: { CODEX_HOME: path }, reviewerCwdPath: path, cleanup });
+    const backend = kind === "codex" ? createCodexHeadlessBackend(deps) : createClaudeHeadlessBackend(deps);
+    const result = backend("prompt", { sessionName: "cleanup-test", direct: true });
+    if (code === 0) await expect(result).resolves.toBe(REPORT);
+    else await expect(result).rejects.toThrow("reviewer failed");
+    expect(warns.some((message) => message.includes(path) && message.includes("cleanup denied"))).toBe(true);
+  }
+});
+
 describe("createClaudeHeadlessBackend", () => {
   test("feeds the prompt via stdin to claude -p stream-json and returns the final result event", async () => {
     const { deps, runs, writes, rms, counts } = harness();
