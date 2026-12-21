@@ -174,12 +174,12 @@ async function listHistoricComments(
       if (roundKey?.startsWith(ROUND_MARKER_PREFIX) === true && markerRound === undefined) {
         throw historicCommentError(id, url, `invalid round key: ${roundKey}`);
       }
-      const headerRound = lines
-        .map((line) => line.match(/^\*\*Dual-review \((?:claude|codex)\) — round (\d+)\b/)?.[1])
-        .find((value) => value !== undefined);
-      const round = Number(markerRound ?? headerRound ?? "1");
+      const headerRound = lines[2 + pointerOffset]
+        ?.match(/^\*\*Dual-review \((claude|codex)\) — round (\d+)\b/);
+      const legacyRound = headerRound?.[1] === reviewer ? headerRound[2] : undefined;
+      const round = Number(markerRound ?? legacyRound ?? "1");
       if (!Number.isSafeInteger(round) || round < 1) {
-        throw historicCommentError(id, url, `round is out of range: ${markerRound ?? headerRound}`);
+        throw historicCommentError(id, url, `round is out of range: ${markerRound ?? legacyRound}`);
       }
       comments.push({ id, url, body, reviewer, round });
     } catch (err) {
