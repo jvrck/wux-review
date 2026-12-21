@@ -136,14 +136,16 @@ describe("postToPr", () => {
     expect(get).not.toContain("PATCH");
   });
 
-  test.each(["already pointed", "marker changed", "read failed"])("pointer skips a fresh comment when %s", async (reason) => {
-    const comment = historic("claude", 1, "111");
+  test.each(["already pointed", "marker changed", "read failed", "round raised", "round lowered"])("pointer skips a fresh comment when %s", async (reason) => {
+    const comment = historic("claude", 2, "111");
     const comments = [comment];
     const { run, calls } = harness({ comments, afterPost: (reviewer) => {
       if (reviewer !== "claude") return;
       if (reason === "already pointed") comment.body = comment.body.replace("\n", "\n> Superseded by round 2: previous\n");
       if (reason === "marker changed") comment.body = comment.body.replace("dual-review:claude", "dual-review:codex");
       if (reason === "read failed") comments.pop();
+      if (reason === "round raised") comment.body = historic("claude", 9).body;
+      if (reason === "round lowered") comment.body = legacyHistoric("claude", 1).body;
     } });
     const stderr: string[] = [];
     const original = process.stderr.write;
