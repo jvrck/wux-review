@@ -1169,7 +1169,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       if (cmd.includes("POST")) {
         const body = cmd.find((arg) => arg.startsWith("body="))!;
         return body.includes("dual-review:claude")
-          ? { code: 0, stdout: "\n", stderr: "" }
+          ? { code: 1, stdout: "", stderr: "server error\r\n  please\t retry" }
           : { code: 0, stdout: "https://github.com/o/r/pull/42#codex-1\n", stderr: "" };
       }
       throw new Error(`unexpected post command: ${joined}`);
@@ -1184,6 +1184,7 @@ describe("review pipeline (in-process, injected reviewers)", () => {
       expect(finalLine).toContain("verdict partially posted (round 1)");
       expect(finalLine).toContain("codex https://github.com/o/r/pull/42#codex-1");
       expect(finalLine).toContain("claude failed:");
+      expect(finalLine).toContain("server error please retry");
       expect(stderr.split("\n").filter((line) => line.includes("claude failed:"))).toEqual([finalLine]);
       expect(finalLine).not.toContain("verdict posted (round 1)");
     } finally {
