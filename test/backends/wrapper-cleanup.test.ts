@@ -54,6 +54,14 @@ test("already removed run exits quietly and leaves trash empty", async () => {
   expect(await readdir(trash)).toEqual([]);
 });
 
+test("startup refuses a regular file as a run directory", async () => {
+  await mkdir(trash, { mode: 0o700 });
+  await Bun.write(run, "keep");
+  expect(await runWrapper()).toContain("cleanup");
+  expect(await Bun.file(run).text()).toBe("keep");
+  expect(await readdir(trash)).toEqual([]);
+});
+
 test("normal cleanup removes its populated run and leaves trash empty", async () => {
   await mkdir(trash, { mode: 0o700 });
   await mkdir(run, { mode: 0o700 });
