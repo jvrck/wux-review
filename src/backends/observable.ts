@@ -639,6 +639,44 @@ export function buildObservableWrapperScript(paths: {
         `  ${helper} mv ${shq(`${paths.recoveryOutputPath}.tmp`)} ${shq(paths.recoveryOutputPath)}`,
         "fi",
       ];
+  // Wux launches this Bash wrapper locally. Both stat variants inspect the
+  // entry itself by default, including its type, without following a final link.
+  const statFormat = process.platform === "darwin" ? "-f '%HT:%u:%d:%i'" : "-c '%F:%u:%d:%i'";
+  const statDevice = process.platform === "darwin" ? "-f %d" : "-c %d";
+  const cleanupRun = paths.cleanupDir === undefined ? [] : [
+    `__dir_id() { LC_ALL=C ${helper} stat ${statFormat} -- "$1" 2>/dev/null; }`,
+    `__run=${shq(paths.cleanupDir)}`,
+    `__trash=${shq(paths.cleanupTrashDir ?? dirname(paths.cleanupDir))}`,
+    '__run_id=$(__dir_id "$__run")',
+    '__trash_id=$(__dir_id "$__trash")',
+    '__remove_run() (',
+    '  case "$__run_id" in [Dd]irectory:"$EUID":*) ;; *) return 1 ;; esac',
+    paths.cleanupTrashDir === undefined
+      // A legacy temporary cwd may have a system-owned parent.
+      ? '  case "$__trash_id" in [Dd]irectory:*) ;; *) return 1 ;; esac'
+      : '  case "$__trash_id" in [Dd]irectory:"$EUID":*) ;; *) return 1 ;; esac',
+    '  [ "$(__dir_id "$__trash")" = "$__trash_id" ] && cd -P -- "$__trash" || return 1',
+    '  [ "$(__dir_id .)" = "$__trash_id" ] || return 1',
+    `  __slot=$(${helper} mktemp -d ./wrapper-XXXXXXXX) || return 1`,
+    '  __slot_path="$PWD/${__slot#./}"',
+    '  (',
+    '    [ ! -L "$__slot" ] && cd -P -- "$__slot" || return 1',
+    '    [ "$PWD" = "$__slot_path" ] && [ "$(__dir_id ..)" = "$__trash_id" ] || return 1',
+    // A cross-device mv may copy and delete instead of renaming. Only use
+    // the same filesystem, including for an older temporary cwd.
+    `    __source_dev=$(LC_ALL=C ${helper} stat ${statDevice} -- "$__run") || return 1`,
+    `    __slot_dev=$(LC_ALL=C ${helper} stat ${statDevice} -- .) || return 1`,
+    '    [ "$__source_dev" = "$__slot_dev" ] || return 1',
+    // mv into the fresh directory. From here on, use the pinned working
+    // directory so replacing an ancestor cannot redirect the verification or rm.
+    `    ${helper} mv -- "$__run" . || return 1`,
+    '    __moved="./${__run##*/}"',
+    '    [ "$(__dir_id "$__moved")" = "$__run_id" ] || return 1',
+    `    ${helper} rm -rf -- "$__moved"`,
+    '  ) || { printf "wux-review: leaving cleanup slot %s/%s\\n" "$__trash" "$__slot" >&2; return 1; }',
+    `  ${helper} rmdir -- "$__slot"`,
+    ')',
+  ];
   const cleanup = paths.cleanupDir === undefined && (paths.cleanupFiles?.length ?? 0) === 0
     ? []
     : [
@@ -651,18 +689,9 @@ export function buildObservableWrapperScript(paths: {
               `  if kill -0 -- ${Math.max(1, Math.floor(paths.parentPid))} 2>/dev/null; then return; fi`,
             ]),
         ...(paths.cleanupFiles ?? []).map((path) => `  ${helper} rm -f -- ${shq(path)}`),
-        ...(paths.cleanupDir === undefined
-          ? []
-          : paths.cleanupTrashDir === undefined
-            ? [`  ${helper} rm -rf -- ${shq(paths.cleanupDir)}`]
-            : [
-                `  if [ -d ${shq(paths.cleanupTrashDir)} ] && [ ! -L ${shq(paths.cleanupTrashDir)} ]; then`,
-                `    __cleanup_trash=${shq(join(paths.cleanupTrashDir, `${basename(paths.cleanupDir)}.w$$`))}`,
-                `    ${helper} mv -- ${shq(paths.cleanupDir)} "$__cleanup_trash" && ${helper} rm -rf -- "$__cleanup_trash" || ${helper} rm -rf -- ${shq(paths.cleanupDir)}`,
-                "  else",
-                `    ${helper} rm -rf -- ${shq(paths.cleanupDir)}`,
-                "  fi",
-              ]),
+        ...(paths.cleanupDir === undefined ? [] : [
+          '  __remove_run || printf "wux-review: could not verify or finish cleanup for %s\\n" "$__run" >&2',
+        ]),
         "}",
         "trap __cleanup_observable EXIT",
       ];
@@ -723,6 +752,7 @@ export function buildObservableWrapperScript(paths: {
   return [
     "#!/usr/bin/env bash",
     "set -uo pipefail",
+    ...cleanupRun,
     "__waits=0",
     `while [ ! -s ${shq(paths.readyPath)} ]; do`,
     `  if [ ! -e ${shq(paths.argsPath)} ]; then exit 125; fi`,

@@ -18,8 +18,11 @@ are ignored.
 
 Normal completion removes only the owned run directory. The removal path checks
 its exact run or legacy cleanup shape, does not follow symlinks, and moves
-state-root entries through `runs/.trash` before recursive removal. No automatic
-run pruning is performed by this release.
+state-root entries through `runs/.trash` before recursive removal. An observable
+wrapper records the run directory’s owner, device and inode at startup. When
+it takes over cleanup, it moves the entry into a fresh private trash directory,
+checks the moved entry against that identity, and warns and retains it when
+verification fails. No automatic run pruning is performed by this release.
 
 Codex evidence is fail-closed in both direct and observable execution. An
 `error` or `turn.failed` machine event, a sandbox-start failure, an unclassified
