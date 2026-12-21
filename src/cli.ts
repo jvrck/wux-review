@@ -58,7 +58,7 @@ Options:
   --pr <n>            Review pull request <n> instead of a local ref.
   --lenses <list>     Comma-separated lens set override. Default set: ${DEFAULT_LENSES.map((lens) => lens.name).join(", ")}.
                       "default" expands to that set.
-  --post-to-pr <n>    Also post the consolidated findings as a comment on PR <n>.
+  --post-to-pr <n>    Post one new comment per reviewer per round on PR <n>.
   --session <id>      Use a stable id for the run. A re-review with the same id is
                       context-aware: each leg is fed its own prior-round findings
                       and reviews the current diff incrementally, so resolved

@@ -156,21 +156,17 @@ each unsuperseded older comment for that reviewer gains exactly one line near
 its top: `> Superseded by round N: <url>`. Only comments owned by the current
 GitHub viewer are read or changed.
 
-If one reviewer comment posts and the other fails, the successful comment and
-its older-comment pointers remain valid, stderr names the posted URL and the
-failed leg, and a retry advances to the next PR-derived round. Pointer-edit
-failures are warnings; they do not undo a successful new comment. Posting never
-changes the review exit code. The reviewed target and destination PR can differ,
-so controlled proof runs can post to a dedicated PR while reviewing the same
-PR diff.
+If one reviewer comment posts and the other fails, the CLI prints one
+`verdict partially posted` line with the posted URL and failed leg. MCP returns
+those details alongside the verdict. The successful comment and its pointers
+remain valid, and a retry advances to the next PR-derived round. Pointer
+failures produce a warning. Posting leaves the verdict and exit code unchanged.
+The reviewed target and destination PR can differ.
 
-If this viewer's existing wux-review history is unreadable, posting fails before
-creating a new comment because the next round cannot be claimed honestly. A
-total two-leg POST failure is also reported as a failed post. In both cases the
-already-emitted verdict and its exit code are unaffected.
-CRLF history is preserved when pointers are added; an empty GitHub comment URL,
-an unsafe next-round overflow, or unreadable history fails before accepting the
-affected post. A one-leg failure is reported as `verdict partially posted`.
+Unreadable owned history or a next-round overflow stops posting before any PR
+write. An empty comment URL is detected after the POST returns. That comment
+may already exist on the PR. The affected leg is reported as failed and its
+older comments receive no pointers. If both legs fail, posting reports a failure.
 
 Each new comment opens with a visible header line:
 
@@ -186,7 +182,10 @@ hidden key, and `verdict posted (round N)` stderr line; it does not appear in
 
 Round allocation is intentionally lightweight: there is no lock or daemon.
 Concurrent posters can race and produce duplicate round numbers, so serialize
-posting for a PR when exact round uniqueness matters.
+posting for a PR when exact round uniqueness matters. Immediately before each
+pointer edit, wux-review reads the older comment again and preserves its line
+endings. An edit made between that final read and the PATCH can still be
+overwritten.
 
 On completion the CLI prints a positive posted-verdict signal to **stderr** (so it
 never corrupts the machine-readable `--json` verdict on stdout):
