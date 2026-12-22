@@ -1,8 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { postToPr as defaultPostToPr } from "../../review/post";
+import { postedVerdictMessage, postToPr as defaultPostToPr } from "../../review/post";
 import { runReview } from "../../review/pipeline";
 import { renderJson } from "../../review/render";
+import { errorDetail } from "../../runtime/errors";
 import type { McpDeps } from "../server";
 
 // The single MCP tool: a thin wrapper over the same review pipeline the CLI
@@ -40,17 +41,23 @@ export function registerReviewDiff(server: McpServer, deps: McpDeps): void {
         },
       );
 
+      const content = [{ type: "text" as const, text: renderJson(envelope) }];
       if (post_to_pr !== undefined) {
         try {
-          await (deps.postToPr ?? defaultPostToPr)(post_to_pr, envelope);
+          const posted = await (deps.postToPr ?? defaultPostToPr)(post_to_pr, envelope);
+          if (posted?.some((result) => result.failures?.length)) {
+            content.push({ type: "text", text: postedVerdictMessage(posted) });
+          }
         } catch (err) {
           // Additive: a PR-post failure does not fail the review. stderr is safe
           // (stdout is the JSON-RPC channel); this keeps parity with the CLI.
-          process.stderr.write(`wux-review mcp: post_to_pr failed (verdict unaffected): ${(err as Error).message}\n`);
+          const reason = errorDetail(err);
+          content.push({ type: "text", text: `verdict not posted: ${reason}` });
+          process.stderr.write(`wux-review mcp: post_to_pr failed (verdict unaffected): ${reason}\n`);
         }
       }
 
-      return { content: [{ type: "text" as const, text: renderJson(envelope) }] };
+      return { content };
     },
   );
 }

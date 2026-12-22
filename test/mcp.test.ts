@@ -219,14 +219,16 @@ describe("review_diff MCP server", () => {
           runReviewers: fakeReviewers([], []),
           postToPr: async (pr, env) => {
             posted = { pr, verdict: env.verdict };
+            env.round = 6; // emulate PR history advancing beyond session state
             return [
-              { reviewer: "claude", url: "https://x/1", round: env.round ?? 1 },
-              { reviewer: "codex", url: "https://x/2", round: env.round ?? 1 },
+              { reviewer: "claude", url: "https://x/1", round: 6 },
+              { reviewer: "codex", url: "https://x/2", round: 6 },
             ];
           },
         },
         async (client) => {
-          await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
+          const result = await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
+          expect(JSON.parse(textOf(result)).round).toBeUndefined();
         },
       );
       expect(posted).toEqual({ pr: 7, verdict: "approve" });
@@ -236,7 +238,31 @@ describe("review_diff MCP server", () => {
     }
   });
 
-  test("a post_to_pr failure is swallowed; the review still succeeds", async () => {
+  test("a half-post returns the failed leg alongside the review verdict", async () => {
+    const dir = gitRepo();
+    const prevCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      await withServer({
+        loadConfig: async () => ({}),
+        runReviewers: fakeReviewers([], []),
+        postToPr: async () => [{
+          reviewer: "claude", round: 2, url: "https://github.test/posted",
+          failures: [{ reviewer: "codex", error: "comment unavailable" }],
+        }],
+      }, async (client) => {
+        const result = await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
+        expect(result.isError).toBeFalsy();
+        expect(JSON.parse(textOf(result)).verdict).toBe("approve");
+        expect(result.content).toContainEqual({ type: "text", text: expect.stringContaining("codex failed: comment unavailable") });
+      });
+    } finally {
+      process.chdir(prevCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a total posting failure reaches the MCP client alongside a successful review", async () => {
     const dir = gitRepo();
     const prevCwd = process.cwd();
     process.chdir(dir);
@@ -253,6 +279,7 @@ describe("review_diff MCP server", () => {
           const result = await client.callTool({ name: "review_diff", arguments: { ref: "HEAD~1", post_to_pr: 7 } });
           expect(result.isError).toBeFalsy();
           expect(JSON.parse(textOf(result)).verdict).toBe("approve");
+          expect(result.content).toContainEqual({ type: "text", text: "verdict not posted: gh exploded" });
         },
       );
     } finally {

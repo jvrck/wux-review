@@ -3,7 +3,7 @@ import { loadConfig as defaultLoadConfig, repoRoot } from "./review/config";
 import { resolveCheck, runCheck as defaultRunCheck } from "./review/check";
 import type { VerdictEnvelope } from "./review/consolidate";
 import { DEFAULT_LENSES, type Lens } from "./review/lenses";
-import { postToPr as defaultPostToPr, type PostResult } from "./review/post";
+import { postedVerdictMessage, postToPr as defaultPostToPr, type PostResult } from "./review/post";
 import { runReview } from "./review/pipeline";
 import {
   reconcileReview as defaultReconcileReview,
@@ -58,7 +58,7 @@ Options:
   --pr <n>            Review pull request <n> instead of a local ref.
   --lenses <list>     Comma-separated lens set override. Default set: ${DEFAULT_LENSES.map((lens) => lens.name).join(", ")}.
                       "default" expands to that set.
-  --post-to-pr <n>    Also post the consolidated findings as a comment on PR <n>.
+  --post-to-pr <n>    Post one new comment per reviewer per round on PR <n>.
   --session <id>      Use a stable id for the run. A re-review with the same id is
                       context-aware: each leg is fed its own prior-round findings
                       and reviews the current diff incrementally, so resolved
@@ -253,11 +253,10 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       process.removeListener("SIGTERM", interruptParent);
     }
   }
+  // Emit the verdict before the optional network side effect. Posting is additive:
+  // a slow or failed GitHub call must not delay or suppress the completed review.
   process.stdout.write(`${opts.json ? renderJson(envelope) : renderHuman(envelope)}\n`);
 
-  // Optional, additive: post the findings to a PR. The verdict has already been
-  // emitted above, so a post failure is a warning — it must NOT change the
-  // review's exit code (which reflects the verdict, not the side effect).
   if (opts.postToPr !== undefined) {
     const postToPr = deps.postToPr ?? defaultPostToPr;
     try {
@@ -265,15 +264,12 @@ async function dispatch(argv: string[], deps: CliDeps): Promise<number> {
       // void-returning injected stub) can never turn a successful post into a CLI
       // crash on `.length` — the signal is simply skipped.
       const posted = (await postToPr(opts.postToPr, envelope)) ?? [];
-      // Positive posted-verdict signal (#100): the per-leg comments are upserted in
-      // place, so the PR's comment count never changes to signal a fresh verdict.
-      // This line names the round and both comment URLs so a driving session gets a
+      // Positive posted-verdict signal (#100): this line names the round and the
+      // newly posted comment URLs so a driving session gets a
       // definitive "verdict posted (round N)" without polling the PR. It goes to
       // stderr, not stdout, so it never corrupts the machine-readable --json verdict.
       if (posted.length > 0) {
-        const round = posted[0]!.round;
-        const legs = posted.map((p) => `${p.reviewer} ${p.url}`).join(" · ");
-        process.stderr.write(`wux-review: verdict posted (round ${round}) — ${legs}\n`);
+        process.stderr.write(`wux-review: ${postedVerdictMessage(posted)}\n`);
       }
     } catch (err) {
       const message = err instanceof WuxReviewError ? err.message : (err as Error).message;

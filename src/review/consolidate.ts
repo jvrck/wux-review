@@ -37,13 +37,9 @@ export interface VerdictEnvelope {
   nits: ConsolidatedFinding[];
   reviewers: { claude: Verdict; codex: Verdict };
   session: string;
-  // The 1-based round number for this review within its `--session` (#100). The
-  // pipeline stamps it from the session state (round 1 on the first review of a
-  // session or a one-shot; incremented each re-review). Consumed by the PR-comment
-  // header and the CLI's posted-verdict signal so a re-review's in-place comment
-  // edit is detectable. Like `perReviewer`, it is an out-of-band presentation aid
-  // and is excluded from the consolidated `--json` envelope (renderJson), so that
-  // machine payload is unchanged. Absent → treated as round 1.
+  // The session supplies the round (default 1). Posting can advance it from
+  // PR history for the comment headers and posted-verdict signal. renderJson
+  // omits this presentation field from the consolidated verdict.
   round?: number;
 }
 

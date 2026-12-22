@@ -11,6 +11,19 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+### Changed
+
+- **Per-round pull-request comments.** `--post-to-pr` now creates a new Claude
+  comment and a new Codex comment for every review round, preserving earlier
+  comments as an audit trail with reviewer-specific superseded pointers. The
+  posted round advances from PR history when necessary and is consistent across
+  comment headers, hidden keys, and stderr. Pointers preserve the older comment’s
+  line endings. If only one post succeeds, the result names its URL and the
+  failed reviewer. A missing URL counts as a failed post. Unreadable history or
+  round overflow stops posting before any writes. Posting failures leave the
+  verdict and exit code intact. MCP includes the reason if posting fails
+  entirely. Concurrent posters can select the same round.
+
 ### Fixed
 
 - Review commands, `check`, and `mcp` now pass through Git's diagnostics for
