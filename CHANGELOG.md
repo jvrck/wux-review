@@ -11,6 +11,8 @@ PRs land; cutting a release renames it to the CalVer heading and opens a fresh
 
 ## Unreleased
 
+## 2026.12.28
+
 ### Changed
 
 - **Per-round pull-request comments.** `--post-to-pr` now creates a new Claude
